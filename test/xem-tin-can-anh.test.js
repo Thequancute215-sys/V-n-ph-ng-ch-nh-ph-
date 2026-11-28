@@ -167,3 +167,27 @@ test("Tổng quan: Xem tin mở chi tiết tại hàng, khoá duy nhất, chỉ 
   assert.match(src, /p\.scrollTop = cuon\.get/, "giữ vị trí cuộn khi buộc phải vẽ lại");
   assert.doesNotMatch(src, />Xem tin<\/a>/, "không còn link Xem tin trỏ thẳng sang dòng tin");
 });
+
+// Khung chat chung (CEO 28/11/2026): câu AI trả lời khi hết lượt và câu hỏi ô bước tiếp theo vào sổ tin nhắn,
+// gửi cho người đã giao lượt — nên "Mở dòng tin" của một phiên thấy cả câu anh hỏi lẫn câu AI trả lời.
+test("sổ tin nhắn: có câu AI trả lời cuối lượt (gửi anh) và câu hỏi ô bước tiếp theo, che khóa, giữ xuống dòng", async (t) => {
+  const { port, child, log } = await startOffice(t);
+  let tin = [];
+  for (let i = 0; i < 100; i++) {
+    try { tin = (await getJson(port, "/tin-nhan?gioiHan=200")).tin || []; } catch {}
+    if (tin.some((e) => e.kind === "tra-loi") && tin.some((e) => e.kind === "hoi")) break;
+    if (child.exitCode !== null) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  const a = tin.find((e) => e.kind === "tra-loi" && e.from === "c-11111111");
+  assert.ok(a, "câu trả lời cuối lượt của phiên A:\n" + JSON.stringify(tin.map((e) => [e.kind, e.from, e.to])) + "\n" + log());
+  assert.strictEqual(a.to, "ceo", "lượt do anh giao: trả lời gửi anh");
+  assert.match(a.body, /Phương án:\n\(a\) Merge ngay/, "giữ xuống dòng");
+  assert.ok(a.body.length <= 1500 && !a.body.includes(khoaGia), "có trần, che khóa");
+  const d = tin.find((e) => e.kind === "hoi" && e.from === "c-88888888");
+  assert.ok(d, "câu hỏi ô bước tiếp theo của phiên D");
+  assert.match(d.body, /^Câu hỏi cho anh: Merge PR #90 rồi phát hành\?\nLựa chọn: Merge và phát hành \/ Chỉ merge/);
+  assert.ok(tin.some((e) => e.kind === "tra-loi" && e.from === "c-88888888" && /Sếp muốn merge/.test(e.body)), "tin cuối sau ô bước tiếp theo cũng là câu trả lời");
+  const loc = (await getJson(port, "/tin-nhan?ai=c-88888888&gioiHan=50")).tin || [];
+  assert.deepStrictEqual([...new Set(loc.map((e) => e.kind))].sort(), ["ceo", "hoi", "tra-loi"], "lọc theo phiên: cả câu anh hỏi, câu hỏi cho anh, câu trả lời");
+});

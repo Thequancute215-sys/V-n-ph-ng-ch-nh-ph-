@@ -471,6 +471,7 @@ function createCtl({ khoPhimDir = null, duAnOptions = {}, dir = home(), token = 
     ["POST", "/publish/prepare", (p, qs, b) => [202, { run: publisher.prepare(wsOf(b.workspace)) }]],
     ["POST", "/publish/:id/release", async (p, qs, b) => ({ run: await publisher.release(p.id, { version: b.version, confirm: b.confirm }) })],
     ["GET", "/chat", (p, qs) => ({ chat: chat.get(wsOf(qs.get("workspace")), String(qs.get("who") || "")) })],
+    ["GET", "/chat/tat-ca", (p, qs) => ({ chat: chat.tatCa(wsOf(qs.get("workspace"))) })],
     ["POST", "/chat", (p, qs, b) => [202, { chat: chat.send({ workspace: wsOf(b.workspace), who: String(b.who || ""), text: b.text }) }]],
     ["POST", "/chat/duyet", (p, qs, b) => [202, { chat: chat.duyet({ workspace: wsOf(b.workspace), who: String(b.who || ""), id: String(b.id || "") }) }]],
     ["POST", "/chat/file", (p, qs, b) => ({ chat: chat.xuLyFile({ workspace: wsOf(b.workspace), who: String(b.who || ""), id: String(b.id || ""), hanhDong: String(b.hanhDong || "") }) })],

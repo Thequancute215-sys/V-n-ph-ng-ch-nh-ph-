@@ -255,6 +255,11 @@ function ownerSays(a, t, txt) {
   mark(ceo, t);
   pushEvent({ t, kind: "ceo", from: "ceo", to: a.key, title: clip(mask(txt), 110), body: clip(mask(txt), 700) });
 }
+// Câu trả lời của AI khi hết lượt: phần đầu tin (≤1500 ký tự, giữ xuống dòng, che khóa) gửi cho người đã giao lượt.
+function traLoi(a, t, text) {
+  const body = dauDai(text);
+  if (body) pushEvent({ t, kind: "tra-loi", from: a.key, to: a.nguoiGiao || "ceo", title: titleOf(body), body });
+}
 function keep7(arr) { const cut = now() - 7 * 86400000; while (arr.length && arr[0].t < cut) arr.shift(); }
 
 // ---------- đọc nhật ký Claude Code ----------
@@ -279,6 +284,8 @@ function parseClaude(a, line) {
           const hoi = maskNgan(inp.ask, 300);
           a.hopHoi = hoi ? { t, hoi, tomTat: maskNgan(inp.recap, 400),
             chon: (Array.isArray(inp.actions) ? inp.actions : []).map((x) => maskNgan(x && x.label, 40)).filter(Boolean).slice(0, 4) } : null;
+          if (a.hopHoi) pushEvent({ t, kind: "hoi", from: a.key, to: a.nguoiGiao || "ceo", title: "Câu hỏi cho anh: " + clip(hoi, 100),
+            body: "Câu hỏi cho anh: " + hoi + (a.hopHoi.chon.length ? "\nLựa chọn: " + a.hopHoi.chon.join(" / ") : "") + (a.hopHoi.tomTat ? "\nTóm tắt: " + a.hopHoi.tomTat : "") });
         }
         if (n === "AskUserQuestion" || n === "ExitPlanMode") {
           const tinNay = vanBan.join("\n\n");   // chữ AI viết ngay trước hộp hỏi (kế hoạch khi không có inp.plan): giữ bản gốc, che một lần
@@ -295,6 +302,8 @@ function parseClaude(a, line) {
       }
     }
     if (vanBan.length) a.lastDai = cuoiDai(vanBan.join("\n\n"));   // che một lần sau khi gom đủ các khối text của tin
+    // Hết lượt (end_turn): chữ của tin cuối là câu trả lời của AI cho người đã giao lượt.
+    if (msg.stop_reason === "end_turn" && vanBan.length) traLoi(a, t, vanBan.join("\n\n"));
   }
   if (j.type === "user") {
     const content = msg.content;
@@ -309,12 +318,13 @@ function parseClaude(a, line) {
       const from = agentFromId(m[2]) || agentFromId(m[1]) || agentFromLabel(m[3]);
       const raw = m[4].replace(/<\/cross-session-message>[\s\S]*$/, "");
       if (from && from !== a.key) pushEvent({ t, kind: "msg", from, to: a.key, title: titleOf(raw), body: clip(mask(raw), 700) });
+      if (from && from !== a.key) a.nguoiGiao = from;   // lượt này phiên kia giao: câu trả lời gửi về phiên kia
       a.hopHoi = null;   // phiên khác giao việc mới: lượt mới bắt đầu, câu hỏi cũ không còn là việc đang chờ anh
       return;
     }
     const typed = typeof content === "string" || (Array.isArray(content) && !content.some((x) => x.type === "tool_result"));
     const s = txt.trim();
-    if (typed && !j.isMeta && s && !NOT_HUMAN.test(s)) { a.lastUserAt = t; a.hopHoi = null; ownerSays(a, t, s); }   // anh đã trả lời: hết câu hỏi
+    if (typed && !j.isMeta && s && !NOT_HUMAN.test(s)) { a.lastUserAt = t; a.hopHoi = null; a.nguoiGiao = "ceo"; ownerSays(a, t, s); }   // anh đã trả lời: hết câu hỏi
   }
 }
 // ---------- đọc nhật ký Codex ----------
@@ -326,15 +336,15 @@ function parseCodex(a, line) {
   if (j.type === "response_item" || j.type === "event_msg") mark(a, t);
   if (j.type === "response_item" && p.type === "message") {
     const txt = textOfContent(p.content);
-    if (p.role === "assistant" && txt.trim()) { const m = mask(txt); a.lastText = clip(m, 600); a.lastTail = m.slice(-500); a.lastDai = cuoiDai(txt); a.lastTextAt = t; }
+    if (p.role === "assistant" && txt.trim()) { const m = mask(txt); a.lastText = clip(m, 600); a.lastTail = m.slice(-500); a.lastDai = cuoiDai(txt); a.lastTextAt = t; a.tinCodexCuoi = txt.slice(0, 20000); }
     if (p.role === "user" && txt.trim()) {
       const peer = txt.match(/\[PEER MESSAGE[^\]]*\]\s*([^\n(]+)/);
       const body = peer ? txt.slice(txt.indexOf(peer[0]) + peer[0].length) : txt;
       const tag = body.match(/\[(VIỆC|GẤP|BÁO|CHẶN|REVIEW|CẦN ANH)[^\n]*/);
       if (peer || tag) {
         const from = agentFromLabel(peer ? peer[1] : (body.match(/—\s*([^\n→]+)→/) || [])[1] || body);
-        if (from && from !== a.key) pushEvent({ t, kind: "msg", from, to: a.key, title: titleOf(tag ? tag[0] : body), body: clip(mask(body), 700) });
-      } else if (!NOT_HUMAN.test(txt.trim())) { a.lastUserAt = t; ownerSays(a, t, txt.trim()); }
+        if (from && from !== a.key) { pushEvent({ t, kind: "msg", from, to: a.key, title: titleOf(tag ? tag[0] : body), body: clip(mask(body), 700) }); a.nguoiGiao = from; }
+      } else if (!NOT_HUMAN.test(txt.trim())) { a.lastUserAt = t; a.nguoiGiao = "ceo"; ownerSays(a, t, txt.trim()); }
     }
   }
   if (j.type === "response_item" && p.type === "function_call_output") {
@@ -343,7 +353,12 @@ function parseCodex(a, line) {
   }
   if (j.type === "event_msg") {
     if (p.type === "task_started") a.working = true;
-    if (p.type === "task_complete") { a.working = false; a.done.push({ t }); keep7(a.done); }
+    if (p.type === "task_complete") {
+      a.working = false; a.done.push({ t }); keep7(a.done);
+      const cuoi = typeof p.last_agent_message === "string" && p.last_agent_message.trim() ? p.last_agent_message : a.tinCodexCuoi;
+      if (cuoi) traLoi(a, t, cuoi);
+      a.tinCodexCuoi = "";
+    }
   }
 }
 function pollAgent(a) {

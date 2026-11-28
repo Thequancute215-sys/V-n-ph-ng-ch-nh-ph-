@@ -209,6 +209,12 @@ function createChat({ jobs, ws, runner, audit, dir, congWeb = null }) {
   const huyCong = (list) => { for (const m of list) if (m.xinLam && m.xinLam.cong && m.xinLam.cong.trangThai === "dang-kiem") { cong.huy(m.id); m.xinLam.cong = { trangThai: "xong", muc: "chua-ro", tomTat: "Đã huỷ kiểm (lời xin không còn chờ).", phatHien: [], urls: m.xinLam.cong.urls || [] }; } };
 
   function get(workspace, who) { check(who); return view(ws.find(workspace).path, who); }
+  // Khung chat chung của trang Tin nhắn: tin gần đây của mọi phòng trong dự án, xếp theo thời gian (mỗi phòng tối đa 40 tin).
+  function tatCa(workspace) {
+    const root = ws.find(workspace).path;
+    const ds = Object.keys(PEOPLE).flatMap((who) => listOf(root, who).slice(-40).map((m) => ({ ...gon(m), who, ten: PEOPLE[who].name })));
+    return { tin: ds.sort((x, y) => (x.at || 0) - (y.at || 0)).slice(-150), nguoi: Object.fromEntries(Object.entries(PEOPLE).map(([k, v]) => [k, { name: v.name, room: v.room }])) };
+  }
 
   // actor khác "ceo" (lịch chạy tự động): không bật web vì không có người giám sát.
   function send({ workspace, who, text }, actor = "ceo") {
@@ -370,7 +376,7 @@ function createChat({ jobs, ws, runner, audit, dir, congWeb = null }) {
     return view(root, who);
   }
 
-  return { get, send, duyet, tuChoi, xuLyFile, clear, people: () => PEOPLE, datKiemLuong: (fn) => { luongBan = fn; }, dong: () => cong.huyHet() };
+  return { get, tatCa, send, duyet, tuChoi, xuLyFile, clear, people: () => PEOPLE, datKiemLuong: (fn) => { luongBan = fn; }, dong: () => cong.huyHet() };
 }
 
 module.exports = { createChat, parseReply, promptFor, loiDeHieu, PEOPLE };

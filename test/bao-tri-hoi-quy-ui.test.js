@@ -327,109 +327,92 @@ function makeKho(duAn, dsDuAn = []) {
   };
 }
 
-// ---------- 1. Kiểm hành vi race condition veTraLoi trong public/os/khu/tin-nhan.js ----------
-test("tin-nhan.js: race A->B (B trả trước, A trả sau cả thành công lẫn lỗi) — UI luôn giữ B và không hẹn poll thừa", async (t) => {
+// ---------- 1. Khung chat chung của public/os/khu/tin-nhan.js: race khi đổi dự án / đổi phòng, đóng khu ----------
+// Khung chung (CEO 28/11/2026): lọc "Tất cả" đọc GET /chat/tat-ca (chat mọi phòng), lọc một phòng đọc /chat?who=; tin vẽ trong #dsTin.
+const tinChat = (who, text, extra = {}) => ({ id: "m-" + who + "-" + text.length, who, from: "ai", text, at: 1000, status: "xong", ...extra });
+test("tin-nhan.js: race A->B (B trả trước, A trả sau cả thành công lẫn lỗi) — khung chung luôn giữ B và không hẹn poll thừa", async (t) => {
   const env = createMiniDom({ hash: "#/tin-nhan" });
   const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, tin: [], conNua: false }) });
   const restore = installGlobals(env, fakeFetch);
   t.after(restore);
 
   const { mo } = await import(pathToFileURL(path.join(PUB, "os", "khu", "tin-nhan.js")).href);
+  const ds = (vung) => vung.querySelector("#dsTin").textContent;
 
-  // Kịch bản 1: A -> B, B trả trước, A trả sau thành công kèm busy: true
+  // Kịch bản 1: A -> B, B trả trước, A trả sau thành công kèm tin đang chờ
   {
     const vung = env.document.createElement("div");
     env.document.body.append(vung);
     const kho = makeKho("D:\\proj-A", [{ path: "D:\\proj-A", name: "proj-A" }, { path: "D:\\proj-B", name: "proj-B" }]);
     const reqs = [];
-    const ctl = (p) => {
-      const d = deferred();
-      reqs.push({ p, d });
-      return d.promise;
-    };
+    const ctl = (p) => { const d = deferred(); reqs.push({ p, d }); return d.promise; };
 
     const dong = await mo(vung, { kho, ctl });
     assert.equal(reqs.length, 1);
-    assert.match(reqs[0].p, /workspace=D%3A%5Cproj-A&who=pain/);
+    assert.match(reqs[0].p, /^\/chat\/tat-ca\?workspace=D%3A%5Cproj-A$/, "lọc Tất cả: đọc chat mọi phòng");
 
-    // Đổi dự án sang B khi request A chưa về
     kho.duAn = "D:\\proj-B";
     kho.bao();
     assert.equal(reqs.length, 2);
-    assert.match(reqs[1].p, /workspace=D%3A%5Cproj-B&who=pain/);
-    assert.equal(vung.querySelector("#traLoi").innerHTML, "", "phải xóa dữ liệu cũ ngay khi đổi dự án");
+    assert.match(reqs[1].p, /workspace=D%3A%5Cproj-B/);
+    assert.doesNotMatch(ds(vung), /Du lieu cu/, "đổi dự án thì không còn tin cũ");
 
-    // B trả về trước
-    reqs[1].d.resolve({ chat: { name: "Pain", messages: [{ from: "ai", text: "Ket qua cua du an B" }], busy: false } });
+    reqs[1].d.resolve({ chat: { tin: [tinChat("pain", "Ket qua cua du an B")] } });
     await flush();
-    assert.match(vung.querySelector("#traLoi").textContent, /Ket qua cua du an B/);
-    assert.equal(env.timers.size, 0, "B không busy thì chưa hẹn poll");
+    assert.match(ds(vung), /Ket qua cua du an B/);
+    assert.equal(env.timers.size, 0, "B không có tin đang chờ thì chưa hẹn poll");
 
-    // A trả về trễ (thành công + busy: true) -> phải bị bỏ qua hoàn toàn
-    reqs[0].d.resolve({ chat: { name: "Pain", messages: [{ from: "ai", text: "Du lieu cu cua du an A" }], busy: true } });
+    reqs[0].d.resolve({ chat: { tin: [tinChat("pain", "Du lieu cu cua du an A", { status: "cho" })] } });
     await flush();
-    assert.match(vung.querySelector("#traLoi").textContent, /Ket qua cua du an B/, "UI vẫn phải là B");
-    assert.doesNotMatch(vung.querySelector("#traLoi").textContent, /Du lieu cu cua du an A/);
+    assert.match(ds(vung), /Ket qua cua du an B/, "khung vẫn phải là B");
+    assert.doesNotMatch(ds(vung), /Du lieu cu cua du an A/);
     assert.equal(env.timers.size, 0, "request A trễ không được hẹn poll mới");
-
     dong();
   }
 
-  // Kịch bản 2: A -> B, B trả trước, A lỗi trễ -> không được ghi đè UI B bằng lỗi của A
+  // Kịch bản 2: A -> B, B trả trước, A lỗi trễ -> không ghi lỗi của A vào khung B
   {
     const vung = env.document.createElement("div");
     env.document.body.append(vung);
     const kho = makeKho("D:\\proj-A");
     const reqs = [];
     const ctl = (p) => { const d = deferred(); reqs.push({ p, d }); return d.promise; };
-
     const dong = await mo(vung, { kho, ctl });
     kho.duAn = "D:\\proj-B";
     kho.bao();
-    reqs[1].d.resolve({ chat: { name: "Pain", messages: [{ from: "ai", text: "Ban moi cua B" }], busy: false } });
+    reqs[1].d.resolve({ chat: { tin: [tinChat("pain", "Ban moi cua B")] } });
     await flush();
-
     reqs[0].d.reject(new Error("Loi tre tu A"));
     await flush();
-    assert.match(vung.querySelector("#traLoi").textContent, /Ban moi cua B/);
-    assert.doesNotMatch(vung.querySelector("#traLoi").textContent, /Loi tre tu A/);
-    assert.equal(vung.querySelector("#traLoi .loi"), null);
-
+    assert.match(ds(vung), /Ban moi cua B/);
+    assert.doesNotMatch(ds(vung), /Loi tre tu A/);
     dong();
   }
 
-  // Kịch bản 3: A -> B -> A (quay lại A trước khi yêu cầu A cũ trả về) -> generation chặn A cũ ghi đè A mới
+  // Kịch bản 3: A -> B -> A, yêu cầu A cũ trả sau cùng -> bị chặn; đóng khu thì hủy poll
   {
     const vung = env.document.createElement("div");
     env.document.body.append(vung);
     const kho = makeKho("D:\\proj-A");
     const reqs = [];
     const ctl = (p) => { const d = deferred(); reqs.push({ p, d }); return d.promise; };
-
     const dong = await mo(vung, { kho, ctl });
     kho.duAn = "D:\\proj-B"; kho.bao();
     kho.duAn = "D:\\proj-A"; kho.bao();
     assert.equal(reqs.length, 3);
-
-    reqs[2].d.resolve({ chat: { name: "Pain", messages: [{ from: "ai", text: "A moi nhat" }], busy: true } });
+    reqs[2].d.resolve({ chat: { tin: [tinChat("pain", "A moi nhat", { status: "cho" })] } });
     await flush();
-    assert.match(vung.querySelector("#traLoi").textContent, /A moi nhat/);
-    assert.equal(env.timers.size, 1);
-
-    // A cũ (gen 1) trả trễ -> vẫn bị chặn dù kho.duAn hiện lại là A
-    reqs[0].d.resolve({ chat: { name: "Pain", messages: [{ from: "ai", text: "A cu bi lac" }], busy: false } });
+    assert.match(ds(vung), /Pain/);
+    assert.equal(env.timers.size, 1, "tin đang chờ: hẹn đọc lại");
+    reqs[0].d.resolve({ chat: { tin: [tinChat("pain", "A cu bi lac")] } });
     await flush();
-    assert.match(vung.querySelector("#traLoi").textContent, /A moi nhat/);
-    assert.doesNotMatch(vung.querySelector("#traLoi").textContent, /A cu bi lac/);
-
-    // Đóng khu khi đang có kết quả + timer poll -> phải xóa sạch #traLoi và hủy timer
+    assert.doesNotMatch(ds(vung), /A cu bi lac/);
     dong();
-    assert.equal(vung.querySelector("#traLoi").innerHTML, "");
     assert.equal(env.timers.size, 0);
   }
 });
 
-test("tin-nhan.js: đổi phòng, đổi chế độ hoi->giao và đóng khu xóa dữ liệu cũ, chặn phản hồi/lỗi trễ và hủy poll", async (t) => {
+test("tin-nhan.js: lọc một phòng đọc đúng phòng, đổi phòng xóa tin cũ và hủy poll, đóng khu chặn phản hồi trễ", async (t) => {
   const env = createMiniDom({ hash: "#/tin-nhan" });
   const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, tin: [], conNua: false }) });
   const restore = installGlobals(env, fakeFetch);
@@ -441,41 +424,32 @@ test("tin-nhan.js: đổi phòng, đổi chế độ hoi->giao và đóng khu x�
   const kho = makeKho("D:\\proj-A");
   const reqs = [];
   const ctl = (p) => { const d = deferred(); reqs.push({ p, d }); return d.promise; };
+  const ds = () => vung.querySelector("#dsTin").textContent;
 
   const dong = await mo(vung, { kho, ctl });
-  // Pain trả về có busy: true -> tạo timer poll
-  reqs[0].d.resolve({ chat: { name: "Pain", messages: [{ from: "ai", text: "Pain dang doc" }], busy: true } });
+  reqs[0].d.resolve({ chat: { tin: [tinChat("pain", "Pain dang doc", { status: "cho" })] } });
   await flush();
-  assert.match(vung.querySelector("#traLoi").textContent, /Pain dang doc/);
-  assert.equal(env.timers.size, 1, "busy phải đặt 1 timer poll");
+  assert.equal(env.timers.size, 1, "tin đang chờ phải đặt 1 timer poll");
 
-  // Đổi phòng Pain -> Hinata: xóa ngay nội dung cũ và hủy timer poll cũ
-  const sel = vung.querySelector("#nguoiHoi");
-  sel.value = "hinata";
-  sel.dispatchEvent({ type: "change", target: sel });
-  assert.equal(vung.querySelector("#traLoi").innerHTML, "", "đổi phòng phải xóa ngay nội dung phòng cũ");
-  assert.equal(env.timers.size, 0, "timer poll của phòng cũ phải bị hủy");
-  assert.match(reqs[1].p, /who=hinata/);
+  // Lọc phòng Hinata: đọc /chat?who=hinata, xóa ngay tin phòng cũ, hủy timer cũ; ô gửi chuyển sang Hinata
+  vung.querySelector('[data-ai="hinata"]').click();
+  assert.equal(env.timers.size, 0, "timer poll cũ phải bị hủy");
+  const rHinata = reqs.find((r) => /who=hinata/.test(r.p));
+  assert.ok(rHinata, "đọc đúng phòng Hinata");
+  assert.equal(vung.querySelector("#nguoiHoi").value, "hinata");
+  assert.doesNotMatch(ds(), /Pain dang doc/, "đổi phòng phải xóa ngay tin phòng cũ");
 
-  // Đổi tiếp sang chế độ Giao việc trong lúc Hinata chưa trả lời
-  const btnGiao = vung.querySelector('[data-che-do="giao"]');
-  btnGiao.click();
-  assert.equal(vung.querySelector("#traLoi").innerHTML, "");
-
-  // Hinata trả lời trễ (kèm busy: true) -> bị bỏ qua vì đã sang chế độ giao việc
-  reqs[1].d.resolve({ chat: { name: "Hinata", messages: [{ from: "ai", text: "Hinata tre" }], busy: true } });
+  rHinata.d.resolve({ chat: { name: "Hinata", messages: [{ id: "h1", from: "ai", text: "Hinata tra loi", at: 2000, status: "xong" }] } });
   await flush();
-  assert.equal(vung.querySelector("#traLoi").innerHTML, "", "đang ở chế độ giao việc không được vẽ câu trả lời trễ");
-  assert.equal(env.timers.size, 0);
+  assert.match(ds(), /Hinata tra loi/);
 
-  // Quay lại chế độ Hỏi -> gọi mới, rồi đóng khu (unmount) trước khi về
-  const btnHoi = vung.querySelector('[data-che-do="hoi"]');
-  btnHoi.click();
-  assert.equal(reqs.length, 3);
+  // Quay lại Tất cả rồi đóng khu trước khi phản hồi về: không vẽ, không hẹn poll
+  vung.querySelector('[data-ai=""]').click();
+  const rTatCa = reqs.at(-1);
   dong();
-  reqs[2].d.resolve({ chat: { name: "Hinata", messages: [{ from: "ai", text: "Sau khi dong" }], busy: true } });
+  rTatCa.d.resolve({ chat: { tin: [tinChat("pain", "Sau khi dong", { status: "cho" })] } });
   await flush();
-  assert.equal(vung.querySelector("#traLoi").innerHTML, "", "đã đóng khu thì phản hồi trễ không được vẽ");
+  assert.doesNotMatch(ds(), /Sau khi dong/, "đã đóng khu thì phản hồi trễ không được vẽ");
   assert.equal(env.timers.size, 0, "đã đóng khu thì không được hẹn poll");
 });
 

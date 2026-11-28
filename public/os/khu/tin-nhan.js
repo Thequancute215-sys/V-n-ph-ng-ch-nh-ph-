@@ -1,4 +1,7 @@
-// Khu Tin nhắn: đọc đội AI nói gì với nhau và với anh; hỏi một AI (chỉ đọc) hoặc giao việc cho cả đội.
+// Khu Tin nhắn: MỘT khung chat chung (CEO 28/11/2026) — anh ↔ AI và AI ↔ AI cùng một dòng, xếp theo thời gian:
+//   - sổ lâu dài của máy chủ: tin anh gõ cho các phiên, câu AI trả lời khi hết lượt, AI nhắn nhau, câu hỏi cho anh;
+//   - chat với các phòng của văn phòng (Pain, Hinata…) qua ctl: GET /chat/tat-ca (lọc "Tất cả") hoặc /chat?who= (lọc một phòng).
+// Tin của anh bên phải, của AI bên trái; khối xin làm / cổng kiểm web / kiểm file nằm ngay trong tin của phòng đó.
 // Nguồn: sổ lâu dài GET /tin-nhan của máy chủ (lọc theo AI, tìm không dấu, tải trang cũ). Máy chủ cũ chưa có sổ thì
 // dùng tạm 24 giờ trong /events và ghi rõ. Tin mới từ luồng /events làm trang đầu tải lại (không hỏi máy chủ mỗi giây).
 // Hỏi: POST /ctl/chat (AI đọc repo + web; xin làm thì anh bấm Đồng ý → POST /ctl/chat/duyet chạy đúng việc đó, máy chụp repo để chặn sửa/xoá ngoài phạm vi). Giao việc: POST /ctl/autopilot (đi đúng khóa lượt agent.md và cổng duyệt).
@@ -10,7 +13,9 @@ export async function mo(vung, { kho, ctl, signal }) {
   const thamSo = new URLSearchParams(location.hash.split("?")[1] || "");
   let ai = thamSo.get("ai") || "", q = "", tin = [], conNua = false, coSo = true, dangTaiTin = false, loiTin = "", moiNhat = 0;
   let phienTin = 0, taiThemKey = "", tinKey = "", dangTaiDau = false, ctrlTin = null;
-  let nguoiHoi = "pain", cheDo = "hoi", henHoi = null, phienHoi = 0, nguCanhHoi = "", conSong = true, chatHienTai = null, veCuoi = "";
+  let nguoiHoi = "pain", cheDo = "hoi", henHoi = null, phienHoi = 0, nguCanhHoi = "", conSong = true, veCuoi = "";
+  let chatDs = [];   // tin chat của các phòng (đã gắn who) đang hiện trong khung chung
+  const chatTheoId = new Map();   // id tin chat -> tin (nút Đồng ý / Không / xử lý file tìm đúng phòng)
 
   vung.innerHTML = `<div class="vung">
     <div class="tin-khung">
@@ -19,15 +24,14 @@ export async function mo(vung, { kho, ctl, signal }) {
         <div class="hang"><h2 class="dau" id="hTin">Dòng tin</h2><span class="mo" id="ghiChuNguon"></span>
           <label class="visually-hidden" for="timTin">Tìm trong tin nhắn</label>
           <input class="o" id="timTin" type="search" placeholder="Tìm, ví dụ: giao viec" style="margin-left:auto;width:min(260px,100%)"></div>
-        <div id="dsTin" aria-live="polite">${dangTai(5)}</div>
+        <div id="dsTin" class="khung-chat" aria-live="polite" style="max-height:min(62vh,720px);overflow-y:auto;overscroll-behavior:contain;padding-right:var(--space-xs)">${dangTai(5)}</div>
         <form class="soan" id="soan" novalidate>
-          <div id="traLoi" aria-live="polite"></div>
           <div class="hang">
             <div class="chon-nhom" role="group" aria-label="Kiểu tin">
               <button type="button" data-che-do="hoi" aria-pressed="true">Hỏi một AI</button>
               <button type="button" data-che-do="giao" aria-pressed="false">Giao việc cho đội</button>
             </div>
-            <label class="visually-hidden" for="nguoiHoi">Hỏi ai</label>
+            <label class="visually-hidden" for="nguoiHoi">Gửi cho phòng nào</label>
             <select class="o" id="nguoiHoi">${Object.entries(PHONG).map(([k, p]) => `<option value="${k}">${esc(p.ten)}, ${esc(p.vai)}</option>`).join("")}</select>
             <span class="mo" id="goiYCheDo">AI đọc repo, tự tìm web; muốn làm gì thì xin, anh bấm Đồng ý mới làm.</span>
           </div>
@@ -40,13 +44,15 @@ export async function mo(vung, { kho, ctl, signal }) {
   </div>`;
   const $ = (id) => vung.querySelector("#" + id);
 
-  const tenCua = (k) => { if (k === "ceo") return (kho.state && kho.state.ownerName) || "Anh"; const a = kho.state && kho.state.agents.find((x) => x.key === k); return a ? a.name : k; };
-  const nenCua = (k) => { if (k === "ceo") return "human"; const a = kho.state && kho.state.agents.find((x) => x.key === k); return a ? a.platform : ""; };
+  const tenCua = (k) => { if (k === "ceo") return (kho.state && kho.state.ownerName) || "Anh"; if (PHONG[k]) return PHONG[k].ten; const a = kho.state && kho.state.agents.find((x) => x.key === k); return a ? a.name : k; };
+  const nenCua = (k) => { if (k === "ceo") return "human"; if (PHONG[k]) return "phong"; const a = kho.state && kho.state.agents.find((x) => x.key === k); return a ? a.platform : ""; };
 
   function veLoc() {
     const s = kho.state, ds = s ? s.agents.filter((a) => a.platform !== "human") : [];
     const nut = (k, nhan, nen) => `<button type="button" data-ai="${esc(k)}" aria-pressed="${ai === k}">${nen !== null ? `<span class="anh-dai" data-nen="${esc(nen)}">${chuDau(nhan)}</span>` : ""}<span>${esc(nhan)}</span></button>`;
-    $("locNguoi").innerHTML = nut("", "Tất cả", null) + nut("ceo", "Việc anh giao", "human") + ds.map((a) => nut(a.key, a.name, a.platform)).join("");
+    $("locNguoi").innerHTML = nut("", "Tất cả", null) + nut("ceo", "Việc anh giao", "human") +
+      `<span class="mo" style="padding:var(--space-xs) 0 0">Phòng của văn phòng</span>` + Object.entries(PHONG).map(([k, ph]) => nut(k, ph.ten, "phong")).join("") +
+      (ds.length ? `<span class="mo" style="padding:var(--space-xs) 0 0">Phiên AI trên máy</span>` : "") + ds.map((a) => nut(a.key, a.name, a.platform)).join("");
   }
 
   function datLaiDanhSachTin() {
@@ -104,7 +110,7 @@ export async function mo(vung, { kho, ctl, signal }) {
       } else {
         const s = kho.state;
         if (!s) return;
-        const bo = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+        const khongDau = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
         tin = s.events.filter((e) => (!reqAi || e.from === reqAi || e.to === reqAi) && (!reqQ || bo(e.title + " " + e.body).includes(bo(reqQ)))).slice().reverse();
         conNua = false; tinKey = key;
         $("ghiChuNguon").textContent = "24 giờ gần nhất (máy chủ chưa có sổ lưu lâu dài)";
@@ -126,18 +132,37 @@ export async function mo(vung, { kho, ctl, signal }) {
     veTin(!them);
   }
 
+  // Một tin trong khung chung: { t, from, to, text, kind, chat? (tin chat của phòng, có xin làm/kiểm file) }.
+  const NHAN_KIND = { "tra-loi": "trả lời", hoi: "hỏi", msg: "nhắn", ceo: "nhắn" };
+  // Lỗi cũ (trước bản sửa lỗi dễ hiểu) còn trong lịch sử: ẩn nhật ký JSON thô.
+  const vanBanChat = (m) => m.status === "cho" ? "" : /"type"\s*:\s*"result"|"session_id"\s*:|^\s*\{"/.test(m.text || "") ? "Lỗi khi chạy (nhật ký kỹ thuật đã ẩn). Hỏi lại để AI trả lời." : cat(m.text, 1500);
+  function moTaTin(e) {
+    if (!e.chat) return { ...e, nhan: (NHAN_KIND[e.kind] || "nhắn") + " " + cat(tenCua(e.to), 48) };
+    const m = e.chat, ten = tenCua(m.who);
+    const nhan = m.from === "ceo" ? (m.duyet ? "duyệt việc cho " : "hỏi ") + ten
+      : m.status === "cho" ? (m.duyetMuc ? (m.toanQuyen ? "đang làm (toàn quyền)…" : "đang làm (ghi nháp)…") : "đang trả lời…") : m.status === "loi" ? "báo lỗi" : "trả lời anh";
+    return { t: m.at || 0, from: m.from === "ceo" ? "ceo" : m.who, to: m.from === "ceo" ? m.who : "ceo", text: vanBanChat(m), nhan, chat: m };
+  }
+  function veMot(e) {
+    const canAnh = e.kind === "hoi" || /^\s*\[CẦN ANH/.test(e.text || "");
+    const m = e.chat;
+    return `<article class="dong-tin${e.from === "ceo" ? " cua-anh" : ""}${canAnh ? " can-anh" : ""}">` +
+      `<span class="anh-dai" data-nen="${esc(nenCua(e.from))}" aria-hidden="true">${chuDau(tenCua(e.from))}</span><div style="min-width:0">` +
+      `<div class="ai-gui"><b>${esc(tenCua(e.from))}</b><span class="${m && m.status === "loi" ? "hong" : "mo"}">${esc(e.nhan)}</span><time class="mo" datetime="${esc(new Date(e.t || 0).toISOString())}">${esc(luc(e.t))}</time></div>` +
+      (e.text ? `<pre class="van-ban noi-dung">${esc(e.text)}</pre>` : "") +
+      (m ? xin(m) + veKiemFile(m) + (m.canhBao ? `<p class="hong" role="alert">${esc(m.canhBao)}</p>` : "") : "") + `</div></article>`;
+  }
   function veTin(cuonXuong) {
     const el = $("dsTin");
-    if (loiTin && !tin.length) { el.innerHTML = loi(loiTin); return; }
-    if (!tin.length) { el.innerHTML = rong(q ? "Không có tin nào khớp" : "Chưa có tin nhắn", q ? "Thử từ khác, hoặc bỏ lọc người." : "Khi các AI nhắn nhau hoặc anh giao việc, tin hiện ở đây.", q ? '<button type="button" class="nut" data-bo-tim>Bỏ tìm</button>' : ""); return; }
-    const ds = tin.slice().reverse();
+    const ds = [...tin.map((e) => moTaTin({ t: e.t, from: e.from, to: e.to, text: e.body || e.title, kind: e.kind })), ...chatDs.map((m) => moTaTin({ chat: m }))]
+      .sort((x, y) => (x.t || 0) - (y.t || 0));
+    if (loiTin && !ds.length) { el.innerHTML = loi(loiTin); return; }
+    if (!ds.length) { el.innerHTML = rong(q ? "Không có tin nào khớp" : "Chưa có tin nhắn", q ? "Thử từ khác, hoặc bỏ lọc người." : "Anh hỏi một phòng ở ô bên dưới; tin anh và các AI nhắn nhau đều hiện ở đây.", q ? '<button type="button" class="nut" data-bo-tim>Bỏ tìm</button>' : ""); return; }
+    // Giữ vị trí đọc: chỉ tự cuộn xuống cuối khi anh đang ở gần cuối (hoặc lần đầu mở).
+    const oCuoi = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     el.innerHTML = (conNua ? `<div class="hang" style="justify-content:center;padding-bottom:var(--space-xs)"><button type="button" class="nut" data-them>Tải tin cũ hơn</button></div>` : "") +
-      (loiTin ? loi(loiTin) : "") +
-      ds.map((e) => { const canAnh = /^\s*\[CẦN ANH/.test(e.body || e.title); return `<article class="dong-tin${e.from === "ceo" ? " cua-anh" : ""}${canAnh ? " can-anh" : ""}">` +
-        `<span class="anh-dai" data-nen="${esc(nenCua(e.from))}" aria-hidden="true">${chuDau(tenCua(e.from))}</span><div style="min-width:0">` +
-        `<div class="ai-gui"><b>${esc(tenCua(e.from))}</b><span class="mo" title="${esc(tenCua(e.to))}">gửi ${esc(cat(tenCua(e.to), 48))}</span><time class="mo" datetime="${esc(new Date(e.t).toISOString())}">${esc(luc(e.t))}</time></div>` +
-        `<pre class="van-ban noi-dung">${esc(e.body || e.title)}</pre></div></article>`; }).join("");
-    if (cuonXuong) el.lastElementChild?.scrollIntoView({ block: "end" });
+      (loiTin ? loi(loiTin) : "") + ds.map(veMot).join("");
+    if (cuonXuong || oCuoi) el.scrollTop = el.scrollHeight;
   }
 
   // ---------- soạn ----------
@@ -145,9 +170,7 @@ export async function mo(vung, { kho, ctl, signal }) {
     phienHoi++;
     clearTimeout(henHoi);
     henHoi = null;
-    nguCanhHoi = ""; veCuoi = ""; chatHienTai = null;
-    const el = $("traLoi");
-    if (el) el.innerHTML = "";
+    nguCanhHoi = ""; veCuoi = ""; chatDs = []; chatTheoId.clear();
   }
 
   function datCheDo(m, taiLai = true) {
@@ -158,59 +181,58 @@ export async function mo(vung, { kho, ctl, signal }) {
     $("goiYCheDo").textContent = m === "hoi" ? "AI đọc repo, tự tìm web; muốn làm gì thì xin, anh bấm Đồng ý mới làm." : "Tạo một luồng tự chạy trong dự án đang chọn; đội làm theo lượt agent.md, anh duyệt báo cáo cuối.";
     $("nutGui").textContent = m === "hoi" ? "Gửi câu hỏi" : "Giao việc";
     $("noiDung").placeholder = m === "hoi" ? "Dự án đang tới lượt ai, và còn vướng gì?" : "Thêm nút xuất CSV cho bảng hạn mức, có test";
-    if (m !== "hoi") xoaTraLoi();
-    else if (taiLai && doi) veTraLoi({ xoaTruoc: true });
+    if (taiLai && doi) veTraLoi({ xoaTruoc: true });
   }
 
+  // Đọc chat các phòng cho khung chung: lọc "Tất cả" → mọi phòng; lọc một phòng → phòng đó; lọc phiên/anh → không có chat phòng.
   async function veTraLoi({ xoaTruoc = false } = {}) {
     clearTimeout(henHoi);
     henHoi = null;
     const mine = ++phienHoi;
-    const ws = kho.duAn, who = nguoiHoi;
-    if (!conSong || cheDo !== "hoi" || !ws) {
-      nguCanhHoi = ""; veCuoi = ""; chatHienTai = null;
-      const el = $("traLoi");
-      if (el) el.innerHTML = "";
+    const ws = kho.duAn, loc = ai;
+    if (!conSong || !ws || (loc && !PHONG[loc])) {
+      nguCanhHoi = ""; veCuoi = ""; chatDs = []; chatTheoId.clear();
+      if (conSong) veTin(false);
       return;
     }
-    const key = ws + "\u0000" + who;
-    if (xoaTruoc || key !== nguCanhHoi) {
-      nguCanhHoi = key; veCuoi = ""; chatHienTai = null;
-      $("traLoi").innerHTML = "";
-    }
-    const conDung = () => conSong && mine === phienHoi && cheDo === "hoi" && kho.duAn === ws && nguoiHoi === who;
+    const key = ws + "\u0000" + loc;
+    if (xoaTruoc || key !== nguCanhHoi) { nguCanhHoi = key; veCuoi = ""; chatDs = []; chatTheoId.clear(); }
+    const conDung = () => conSong && mine === phienHoi && kho.duAn === ws && ai === loc;
     try {
-      const d = await ctl("/chat?workspace=" + encodeURIComponent(ws) + "&who=" + encodeURIComponent(who));
+      const ds = loc
+        ? ((await ctl("/chat?workspace=" + encodeURIComponent(ws) + "&who=" + encodeURIComponent(loc))).chat?.messages || []).map((m) => ({ ...m, who: loc }))
+        : ((await ctl("/chat/tat-ca?workspace=" + encodeURIComponent(ws))).chat?.tin || []);
       if (!conDung()) return;
-      const c = (d && d.chat) || {};
-      const cuoi = (c.messages || []).slice(-2);
-      const ten = esc(c.name || (PHONG[who] && PHONG[who].ten) || who);
-      chatHienTai = c;
-      const henLai = () => { if ((c.busy || c.dangKiem) && conDung()) henHoi = setTimeout(() => { if (conDung()) veTraLoi(); }, 3000); };
-      // Chỉ vẽ lại khi dữ liệu đổi: đang chờ cổng (poll 3 giây) thì không đọc lặp vùng aria-live, không mất focus nút.
-      const kyTu = JSON.stringify(cuoi);
+      const timQ = q ? (x) => khongDau(x.text || "").includes(khongDau(q)) : () => true;
+      const moi = ds.filter(timQ);
+      const dangCho = moi.some((m) => m.status === "cho" || (m.xinLam && m.xinLam.cong && m.xinLam.cong.trangThai === "dang-kiem"));
+      const henLai = () => { if (dangCho && conDung()) henHoi = setTimeout(() => { if (conDung()) veTraLoi(); }, 3000); };
+      // Chỉ vẽ lại khi dữ liệu đổi: đang chờ (poll 3 giây) thì không đọc lặp vùng aria-live, không mất focus nút.
+      const kyTu = JSON.stringify(moi);
       if (kyTu === veCuoi) return henLai();
       veCuoi = kyTu;
-      const xin = (m) => {
-        if (!m.xinLam) return "";
-        const tt = m.xinLam.trangThai, kq = m.xinLam.cong, dangKiem = kq && kq.trangThai === "dang-kiem";
-        // Hiện TRỌN việc xin làm (không cắt): đúng chữ này sẽ được giao cho lượt có quyền.
-        return `<div class="xin-lam"><span class="mo">${ten} xin phép làm${m.xinLam.why ? " (" + esc(m.xinLam.why) + ")" : ""}:</span><pre class="van-ban">${esc(m.xinLam.viec)}</pre>` +
-          vePhamVi(m.xinLam) + veCong(kq) +
-          (tt === "cho" ? `<div class="hang"><button type="button" class="nut-chinh" data-duyet="${esc(m.id)}"${dangKiem ? " disabled" : ""}>${dangKiem ? "Chờ cổng kiểm web…" : "Đồng ý làm"}</button><button type="button" class="nut" data-tu-choi="${esc(m.id)}">Không</button>` +
-            `<span class="mo">Lượt đó chạy theo quyền của phòng ở trang Models và quyền.</span></div>`
-            : `<span class="mo">${{ "da-duyet": "Anh đã đồng ý.", "tu-choi": "Anh đã từ chối.", "het-han": "Hết hiệu lực (anh đã nhắn câu khác)." }[tt] || ""}</span>`) + `</div>`;
-      };
-      const nhan = (m) => m.from === "ceo" ? (m.duyet ? "Anh duyệt" : "Anh hỏi") : ten + (m.status === "cho"
-        ? (m.duyetMuc ? (m.toanQuyen ? " đang làm (toàn quyền)…" : " đang làm (ghi nháp)…") : " đang trả lời…") : m.status === "loi" ? " báo lỗi" : " trả lời");
-      $("traLoi").innerHTML = cuoi.length ? `<div class="tra-loi">` + cuoi.map((m) => `<div><span class="${m.status === "loi" ? "hong" : "mo"}">${nhan(m)}:</span>` +
-        `<pre class="van-ban">${esc(m.status === "cho" ? "" : cat(m.text, 1500))}</pre>${xin(m)}${veKiemFile(m)}${m.canhBao ? `<p class="hong" role="alert">${esc(m.canhBao)}</p>` : ""}</div>`).join("") + `</div>` : "";
+      chatDs = moi; chatTheoId.clear(); for (const m of moi) chatTheoId.set(m.id, m);
+      veTin(false);
       henLai();
     } catch (e) {
       if (!conDung()) return;
       veCuoi = "";
-      $("traLoi").innerHTML = loi("Không đọc được cuộc hỏi: " + e.message, false);
+      loiTin = "Không đọc được chat với các phòng: " + e.message;
+      veTin(false);
     }
+  }
+  const khongDau = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+
+  // Khối xin làm trong tin của phòng: hiện TRỌN việc xin làm (đúng chữ này sẽ được giao cho lượt có quyền).
+  function xin(m) {
+    if (!m.xinLam) return "";
+    const ten = esc(tenCua(m.who));
+    const tt = m.xinLam.trangThai, kq = m.xinLam.cong, dangKiem = kq && kq.trangThai === "dang-kiem";
+    return `<div class="xin-lam"><span class="mo">${ten} xin phép làm${m.xinLam.why ? " (" + esc(m.xinLam.why) + ")" : ""}:</span><pre class="van-ban">${esc(m.xinLam.viec)}</pre>` +
+      vePhamVi(m.xinLam) + veCong(kq) +
+      (tt === "cho" ? `<div class="hang"><button type="button" class="nut-chinh" data-duyet="${esc(m.id)}"${dangKiem ? " disabled" : ""}>${dangKiem ? "Chờ cổng kiểm web…" : "Đồng ý làm"}</button><button type="button" class="nut" data-tu-choi="${esc(m.id)}">Không</button>` +
+        `<span class="mo">Lượt đó chạy theo quyền của phòng ở trang Models và quyền.</span></div>`
+        : `<span class="mo">${{ "da-duyet": "Anh đã đồng ý.", "tu-choi": "Anh đã từ chối.", "het-han": "Hết hiệu lực (anh đã nhắn câu khác)." }[tt] || ""}</span>`) + `</div>`;
   }
 
   // Phạm vi AI xin: file sẽ tạo/sửa; mục xoá (đỏ, kèm lý do) — anh đồng ý là đồng ý đúng các mục này.
@@ -245,19 +267,20 @@ export async function mo(vung, { kho, ctl, signal }) {
     return `<div class="${xau ? "cong-xau" : "cong-tot"}"${xau ? ' role="alert"' : ""}><b>Kiểm file sau lượt:</b> ${dong.length ? `<ul>${dong.join("")}</ul>` : "không đổi file nào."}</div>`;
   }
   // Sau await: trang đã đóng hay anh đã đổi người/dự án/chế độ thì không đụng DOM của ngữ cảnh mới.
-  const conNguCanh = (ws, who) => conSong && cheDo === "hoi" && kho.duAn === ws && nguoiHoi === who;
+  const conNguCanh = (ws) => conSong && kho.duAn === ws;
   const ghiLoi = (msg) => { const el = $("loiSoan"); if (el) el.textContent = msg; };
   async function xuLyFile(b) {
-    const id = b.dataset.file, hanh = b.dataset.hanh, who = nguoiHoi, duAn = kho.duAn;
-    const m = chatHienTai && chatHienTai.messages.find((x) => x.id === id), k = m && m.kiemFile;
+    const id = b.dataset.file, hanh = b.dataset.hanh, duAn = kho.duAn;
+    const m = chatTheoId.get(id), k = m && m.kiemFile, who = m && m.who;
+    if (!who) return;
     const ds = k ? (hanh === "xoa-file-moi" ? k.fileMoiNgoai : k.daTraVe).join("\n") : "";
     ghiLoi("");
     if (!confirm(hanh === "xoa-file-moi" ? `XOÁ các file mới AI tạo ngoài phạm vi? Không hoàn tác được.\n\n${ds}` : `Ghi đè bằng bản sau lượt (AI sửa ngoài phạm vi anh duyệt, hoặc anh sửa trong lúc lượt chạy) cho các file:\n\n${ds}\n\nFile nào đã đổi sau đó thì máy bỏ qua.`)) return;
     clearTimeout(henHoi); henHoi = null; phienHoi++;   // bỏ lượt đọc đang bay: không vẽ đè, không bật lại nút
     b.disabled = true;
-    try { await ctl("/chat/file", { workspace: duAn, who, id, hanhDong: hanh }); if (conNguCanh(duAn, who)) bao("Đã xong."); }
-    catch (err) { if (conNguCanh(duAn, who)) ghiLoi(err.message); }
-    if (!conNguCanh(duAn, who)) return;
+    try { await ctl("/chat/file", { workspace: duAn, who, id, hanhDong: hanh }); if (conNguCanh(duAn)) bao("Đã xong."); }
+    catch (err) { if (conNguCanh(duAn)) ghiLoi(err.message); }
+    if (!conNguCanh(duAn)) return;
     veCuoi = ""; veTraLoi();
   }
 
@@ -275,8 +298,9 @@ export async function mo(vung, { kho, ctl, signal }) {
 
   // Anh bấm Đồng ý / Không cho việc AI xin làm ở câu trả lời mới nhất.
   async function xuLyXin(b) {
-    const id = b.dataset.duyet || b.dataset.tuChoi, who = nguoiHoi, duAn = kho.duAn;
-    const m = chatHienTai && chatHienTai.messages.find((x) => x.id === id);
+    const id = b.dataset.duyet || b.dataset.tuChoi, duAn = kho.duAn;
+    const m = chatTheoId.get(id), who = m && m.who;
+    if (!who) return;
     ghiLoi("");
     const x = m && m.xinLam;
     if (b.dataset.duyet && !confirm(`Cho ${((PHONG[who] && PHONG[who].ten) || who)} làm đúng việc này trên máy (theo quyền của phòng)?\n\n${x ? x.viec : ""}` +
@@ -293,9 +317,9 @@ export async function mo(vung, { kho, ctl, signal }) {
     b.setAttribute("aria-busy", "true");
     try {
       await ctl(b.dataset.duyet ? "/chat/duyet" : "/chat/tu-choi", { workspace: duAn, who, id });
-      if (conNguCanh(duAn, who)) bao(b.dataset.duyet ? ((PHONG[who] && PHONG[who].ten) || who) + " bắt đầu làm." : "Đã từ chối.");
-    } catch (err) { if (conNguCanh(duAn, who)) ghiLoi(err.message); }
-    if (!conNguCanh(duAn, who)) return;
+      if (conNguCanh(duAn)) bao(b.dataset.duyet ? ((PHONG[who] && PHONG[who].ten) || who) + " bắt đầu làm." : "Đã từ chối.");
+    } catch (err) { if (conNguCanh(duAn)) ghiLoi(err.message); }
+    if (!conNguCanh(duAn)) return;
     veCuoi = "";   // vẽ lại kể cả khi dữ liệu không đổi (bật lại nút sau lỗi)
     veTraLoi();
     const o = $("noiDung"); if (o) o.focus();
@@ -318,7 +342,8 @@ export async function mo(vung, { kho, ctl, signal }) {
         if (!conDung()) return;
         if (o.value === nhap) o.value = "";
         bao("Đã gửi câu hỏi cho " + ((PHONG[who] && PHONG[who].ten) || who) + ".");
-        veTraLoi();
+        if (ai && ai !== who) { ai = who; veLoc(); history.replaceState(null, "", "#/tin-nhan?ai=" + encodeURIComponent(ai)); taiTin(); }
+        veTraLoi({ xoaTruoc: true });
       } else {
         const duAn = (kho.dsDuAn.find((w) => w.path === ws) || {}).name || ws.split(/[\\/]/).pop();
         if (!confirm(`Giao việc này cho cả đội trong dự án ${duAn}?\n\n${cat(text, 300)}\n\nĐội làm theo lượt agent.md; báo cáo cuối chờ anh duyệt, không tự push hay phát hành.`)) return;
@@ -332,10 +357,10 @@ export async function mo(vung, { kho, ctl, signal }) {
   });
   $("noiDung").addEventListener("input", () => { $("loiSoan").textContent = ""; $("noiDung").removeAttribute("aria-invalid"); });
   $("noiDung").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("soan").requestSubmit(); });
-  $("nguoiHoi").addEventListener("change", (e) => { nguoiHoi = e.target.value; veTraLoi({ xoaTruoc: true }); });
+  $("nguoiHoi").addEventListener("change", (e) => { nguoiHoi = e.target.value; });
 
   let henTim = null;
-  $("timTin").addEventListener("input", (e) => { clearTimeout(henTim); henTim = setTimeout(() => { q = e.target.value.trim().slice(0, 120); taiTin(); }, 300); });
+  $("timTin").addEventListener("input", (e) => { clearTimeout(henTim); henTim = setTimeout(() => { q = e.target.value.trim().slice(0, 120); taiTin(); veTraLoi({ xoaTruoc: true }); }, 300); });
   vung.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.duyet || b.dataset.tuChoi) return xuLyXin(b);
@@ -344,11 +369,12 @@ export async function mo(vung, { kho, ctl, signal }) {
     if (b.dataset.ai !== undefined) {
       ai = b.dataset.ai; veLoc();
       history.replaceState(null, "", "#/tin-nhan" + (ai ? "?ai=" + encodeURIComponent(ai) : ""));
-      if (PHONG[ai] && ai !== nguoiHoi) { nguoiHoi = ai; $("nguoiHoi").value = ai; veTraLoi({ xoaTruoc: true }); }
+      if (PHONG[ai] && ai !== nguoiHoi) { nguoiHoi = ai; $("nguoiHoi").value = ai; }
+      veTraLoi({ xoaTruoc: true });
       return taiTin();
     }
     if (b.hasAttribute("data-them")) return taiTin(true);
-    if (b.hasAttribute("data-bo-tim")) { q = ""; $("timTin").value = ""; return taiTin(); }
+    if (b.hasAttribute("data-bo-tim")) { q = ""; $("timTin").value = ""; veTraLoi({ xoaTruoc: true }); return taiTin(); }
     if (b.hasAttribute("data-thu-lai")) return taiTin();
   });
 

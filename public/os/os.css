@@ -130,6 +130,17 @@ table.bang td.so, table.bang th.so { text-align: right; }
 .dong-tin .noi-dung { color: var(--color-ink-2); margin-top: var(--space-3xs); }
 .dong-tin.cua-anh .noi-dung { color: var(--color-ink); }
 .dong-tin.can-anh { box-shadow: inset 2px 0 0 var(--color-warn); padding-left: var(--space-sm); }
+/* Khung chat chung (Tin nhắn): tin anh lệch phải, tin AI lệch trái, mỗi tin một bong bóng. */
+.khung-chat .dong-tin { border-bottom: 0; padding: var(--space-xs) 0; max-width: min(46rem, 100%); }
+.khung-chat .dong-tin > div { background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-xs) var(--space-sm); }
+.khung-chat .dong-tin.cua-anh { grid-template-columns: minmax(0, 1fr) 26px; margin-left: auto; }
+.khung-chat .dong-tin.cua-anh > .anh-dai { order: 2; }
+.khung-chat .dong-tin.cua-anh > div { background: var(--color-paper-3); border-color: var(--color-rule-2); }
+.khung-chat .dong-tin.can-anh { box-shadow: none; padding-left: 0; }
+.khung-chat .dong-tin.can-anh > div { border-left: 3px solid var(--color-warn); }
+.anh-dai[data-nen="phong"] { color: var(--color-xuong-code); }
+/* Khung chat tự cuộn: ô soạn ngay dưới khung, không dính đáy màn hình (che mất tin trên điện thoại). */
+.khung-chat + .soan { position: static; }
 .soan { position: sticky; bottom: 0; background: var(--color-paper); border-top: var(--rule-hair) solid var(--color-rule); padding: var(--space-sm) 0; display: flex; flex-direction: column; gap: var(--space-xs); }
 .tra-loi { border-left: 2px solid var(--color-accent); padding-left: var(--space-sm); max-height: 45vh; overflow-y: auto; }
 .xin-lam { margin-top: var(--space-xs); padding: var(--space-sm); border: var(--rule-hair) solid var(--color-warn); border-radius: var(--radius-card); display: flex; flex-direction: column; gap: var(--space-xs); }
