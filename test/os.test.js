@@ -160,3 +160,14 @@ test("Kho phim: trả hàm dọn cho OS (dừng hẹn giờ, gỡ visibilitychan
   assert.match(src, /data-phim-moi[^`]*\$\{loaiDs\.length \? "" : " disabled"\}/, "nút + Phim mới khoá khi chưa tải được loại");
   assert.match(src, /function boSungTao\(\)/, "biểu mẫu đang mở được bổ sung loại khi tải xong, không vẽ lại");
 });
+
+test("Khung chat chung: bong bóng co theo nội dung để tin của anh dạt sang phải", () => {
+  // Thử thật 29/11/2026: bong bóng rộng 100% khung nên margin-left:auto của tin anh không có tác dụng, hai bên lẫn một cột.
+  const css = doc("os/os.css");
+  const bong = (css.match(/\.khung-chat \.dong-tin \{[^}]*\}/) || [""])[0];
+  assert.match(bong, /(^|[;{\s])width:\s*fit-content/);
+  assert.match(bong, /max-width:\s*min\(46rem,\s*88%\)/);
+  // Bong bóng hẹp hơn thì URL / đường dẫn file dài phải bẻ dòng, không tràn ngang khung (Antigravity 29/11/2026).
+  assert.match(css, /\.khung-chat \.dong-tin > div \{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(css, /\.khung-chat \.dong-tin\.cua-anh \{[^}]*margin-left:\s*auto/);
+});
