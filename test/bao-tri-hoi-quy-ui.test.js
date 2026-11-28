@@ -453,6 +453,36 @@ test("tin-nhan.js: lọc một phòng đọc đúng phòng, đổi phòng xóa t
   assert.equal(env.timers.size, 0, "đã đóng khu thì không được hẹn poll");
 });
 
+test("tin-nhan.js: nút Đồng ý làm giữ khoá khi khung tự vẽ lại lúc yêu cầu duyệt đang gửi; nhánh dự phòng không gọi nhầm bo()", async (t) => {
+  const src = fs.readFileSync(path.join(PUB, "os", "khu", "tin-nhan.js"), "utf8");
+  assert.doesNotMatch(src, /[^.\w]bo\([^)]/, "không còn gọi bo(...) có đối số (trùng tên hàm huỷ đăng ký kho.on)");
+  const env = createMiniDom({ hash: "#/tin-nhan" });
+  const restore = installGlobals(env, async () => ({ ok: true, status: 200, json: async () => ({ ok: true, tin: [], conNua: false }) }));
+  const xacNhan = globalThis.confirm; globalThis.confirm = () => true;
+  t.after(() => { globalThis.confirm = xacNhan; restore(); });
+  const { mo } = await import(pathToFileURL(path.join(PUB, "os", "khu", "tin-nhan.js")).href);
+  const vung = env.document.createElement("div");
+  env.document.body.append(vung);
+  const kho = makeKho("D:\\proj-A");
+  const duyet = deferred(), goi = [];
+  const ctl = (p, body) => {
+    goi.push(p);
+    if (p === "/chat/duyet") return duyet.promise;
+    return Promise.resolve({ chat: { tin: [{ id: "x1", who: "pain", from: "ai", text: "Em xin làm", at: 5, status: "xong", xinLam: { trangThai: "cho", viec: "Sửa README", suaFile: ["README.md"] } }] } });
+  };
+  const dong = await mo(vung, { kho, ctl });
+  await flush();
+  vung.querySelector("[data-duyet=\"x1\"]").click();
+  assert.ok(goi.includes("/chat/duyet"), "đã gửi yêu cầu duyệt");
+  kho.state.events.push({ t: 99, kind: "msg", from: "pain", to: "ceo", title: "x", body: "x" });
+  kho.bao();   // tin mới: khung tự tải và vẽ lại trong lúc yêu cầu duyệt chưa xong
+  await flush();
+  assert.equal(vung.querySelector("[data-duyet=\"x1\"]").disabled, true, "vẽ lại vẫn giữ khoá nút đang gửi");
+  duyet.resolve({});
+  await flush();
+  dong();
+});
+
 // ---------- 2. Kiểm hành vi awaiting_scan, Chạy tiếp chủ động và scan.truncated trên giao-viec.js ----------
 test("tin-nhan.js: phản hồi gửi ở dự án cũ không xóa nội dung đang soạn ở dự án mới", async (t) => {
   const env = createMiniDom({ hash: "#/tin-nhan" });

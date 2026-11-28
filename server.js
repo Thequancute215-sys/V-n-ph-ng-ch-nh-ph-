@@ -257,7 +257,8 @@ function ownerSays(a, t, txt) {
 }
 // Câu trả lời của AI khi hết lượt: phần đầu tin (≤1500 ký tự, giữ xuống dòng, che khóa) gửi cho người đã giao lượt.
 function traLoi(a, t, text) {
-  const body = dauDai(text);
+  const m = maskDai(String(text).length > 6 * DAI_CHI_TIET ? String(text).slice(0, 3 * DAI_CHI_TIET) + "\n" + String(text).slice(-3 * DAI_CHI_TIET) : text);
+  const body = m.length > DAI_CHI_TIET ? m.slice(0, 750) + "\n…\n" + m.slice(-(DAI_CHI_TIET - 755)) : m;
   if (body) pushEvent({ t, kind: "tra-loi", from: a.key, to: a.nguoiGiao || "ceo", title: titleOf(body), body });
 }
 function keep7(arr) { const cut = now() - 7 * 86400000; while (arr.length && arr[0].t < cut) arr.shift(); }
@@ -265,6 +266,7 @@ function keep7(arr) { const cut = now() - 7 * 86400000; while (arr.length && arr
 // ---------- đọc nhật ký Claude Code ----------
 function parseClaude(a, line) {
   let j; try { j = JSON.parse(line); } catch { return; }
+  if (j.isSidechain) return;   // tin của trợ lý con (subagent): không phải lời phiên chính nói với anh
   const t = Date.parse(j.timestamp || "") || now();
   const msg = j.message || {};
   if (j.type === "assistant") {
@@ -284,7 +286,7 @@ function parseClaude(a, line) {
           const hoi = maskNgan(inp.ask, 300);
           a.hopHoi = hoi ? { t, hoi, tomTat: maskNgan(inp.recap, 400),
             chon: (Array.isArray(inp.actions) ? inp.actions : []).map((x) => maskNgan(x && x.label, 40)).filter(Boolean).slice(0, 4) } : null;
-          if (a.hopHoi) pushEvent({ t, kind: "hoi", from: a.key, to: a.nguoiGiao || "ceo", title: "Câu hỏi cho anh: " + clip(hoi, 100),
+          if (a.hopHoi) pushEvent({ t, kind: "hoi", from: a.key, to: "ceo", title: "Câu hỏi cho anh: " + clip(hoi, 100),
             body: "Câu hỏi cho anh: " + hoi + (a.hopHoi.chon.length ? "\nLựa chọn: " + a.hopHoi.chon.join(" / ") : "") + (a.hopHoi.tomTat ? "\nTóm tắt: " + a.hopHoi.tomTat : "") });
         }
         if (n === "AskUserQuestion" || n === "ExitPlanMode") {
@@ -298,6 +300,8 @@ function parseClaude(a, line) {
           a.pendingAsk = { id: c.id, t, text: maskNgan((mot && mot.question) || q, 300) || "Câu hỏi cho anh", chiTiet: n === "ExitPlanMode" ? dauDai(ct) : cuoiDai(ct),
             loai: n === "ExitPlanMode" ? "Xin anh duyệt kế hoạch" : "Câu hỏi cho anh",
             chon: mot ? (Array.isArray(mot.options) ? mot.options : []).map((o) => maskNgan(o && o.label, 40)).filter(Boolean).slice(0, 6) : [] };
+          pushEvent({ t, kind: "hoi", from: a.key, to: "ceo", title: clip(a.pendingAsk.loai + ": " + a.pendingAsk.text, 110),
+            body: a.pendingAsk.loai + ": " + a.pendingAsk.chiTiet });
         }
       }
     }
@@ -318,7 +322,7 @@ function parseClaude(a, line) {
       const from = agentFromId(m[2]) || agentFromId(m[1]) || agentFromLabel(m[3]);
       const raw = m[4].replace(/<\/cross-session-message>[\s\S]*$/, "");
       if (from && from !== a.key) pushEvent({ t, kind: "msg", from, to: a.key, title: titleOf(raw), body: clip(mask(raw), 700) });
-      if (from && from !== a.key) a.nguoiGiao = from;   // lượt này phiên kia giao: câu trả lời gửi về phiên kia
+      a.nguoiGiao = from && from !== a.key ? from : clip(mask(m[3] || m[2] || m[1] || "phiên khác"), 40);   // lượt này phiên kia giao: trả lời gửi về phiên kia
       a.hopHoi = null;   // phiên khác giao việc mới: lượt mới bắt đầu, câu hỏi cũ không còn là việc đang chờ anh
       return;
     }
@@ -343,8 +347,10 @@ function parseCodex(a, line) {
       const tag = body.match(/\[(VIỆC|GẤP|BÁO|CHẶN|REVIEW|CẦN ANH)[^\n]*/);
       if (peer || tag) {
         const from = agentFromLabel(peer ? peer[1] : (body.match(/—\s*([^\n→]+)→/) || [])[1] || body);
-        if (from && from !== a.key) { pushEvent({ t, kind: "msg", from, to: a.key, title: titleOf(tag ? tag[0] : body), body: clip(mask(body), 700) }); a.nguoiGiao = from; }
-      } else if (!NOT_HUMAN.test(txt.trim())) { a.lastUserAt = t; a.nguoiGiao = "ceo"; ownerSays(a, t, txt.trim()); }
+        if (from && from !== a.key) pushEvent({ t, kind: "msg", from, to: a.key, title: titleOf(tag ? tag[0] : body), body: clip(mask(body), 700) });
+        a.nguoiGiao = from && from !== a.key ? from : clip(mask(peer ? peer[1] : "phiên khác"), 40);
+        a.tinCodexCuoi = "";
+      } else if (!NOT_HUMAN.test(txt.trim())) { a.lastUserAt = t; a.nguoiGiao = "ceo"; a.tinCodexCuoi = ""; ownerSays(a, t, txt.trim()); }
     }
   }
   if (j.type === "response_item" && p.type === "function_call_output") {
@@ -352,7 +358,7 @@ function parseCodex(a, line) {
     a.tools.push({ t, err: /exit code:?\s*[1-9]|"exit_code":\s*[1-9]/i.test(out.slice(0, 400)) }); if (a.tools.length > 5000) a.tools.splice(0, 1000);
   }
   if (j.type === "event_msg") {
-    if (p.type === "task_started") a.working = true;
+    if (p.type === "task_started") { a.working = true; a.tinCodexCuoi = ""; }   // lượt mới: bỏ tin trả lời của lượt trước
     if (p.type === "task_complete") {
       a.working = false; a.done.push({ t }); keep7(a.done);
       const cuoi = typeof p.last_agent_message === "string" && p.last_agent_message.trim() ? p.last_agent_message : a.tinCodexCuoi;

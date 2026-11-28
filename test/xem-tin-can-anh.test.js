@@ -72,6 +72,13 @@ const PHIEN_F = [
     actions: [{ label: "Xoá DB_PASSWORD=bimat10" }, { label: "Để nguyên" }] }),
 ];
 
+// Phiên H: phiên A nhắn sang (cross-session), H trả lời; có thêm dòng của trợ lý con (isSidechain) không được ghi.
+const PHIEN_H = [
+  { type: "user", timestamp: iso(1000), message: { role: "user", content: "<cross-session-message from=\"Phiên A\" from-session=\"11111111-2222-3333-4444-555555555555\">Kiểm giúp file cấu hình</cross-session-message>" } },
+  { type: "assistant", isSidechain: true, timestamp: iso(1500), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Tin của trợ lý con, không phải trả lời" }] } },
+  { type: "assistant", timestamp: iso(2000), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Đã kiểm xong file cấu hình cho phiên A." }] } },
+];
+
 async function startOffice(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vp-xem-tin-"));
   const home = path.join(dir, "home"), claudeDir = path.join(home, ".claude"), duAn = path.join(dir, "du-an");
@@ -79,7 +86,7 @@ async function startOffice(t) {
   for (const x of ["server.js", "package.json", "lib", "public"]) fs.cpSync(path.join(ROOT, x), path.join(dir, x), { recursive: true });
   const enc = path.resolve(duAn).replace(/[^a-zA-Z0-9]/g, "-").toLowerCase();
   const pdir = path.join(claudeDir, "projects", enc); fs.mkdirSync(pdir, { recursive: true });
-  for (const [id, lines] of [["11111111-2222-3333-4444-555555555555", PHIEN_A], ["66666666-2222-3333-4444-555555555555", PHIEN_B], ["77777777-2222-3333-4444-555555555555", PHIEN_C], ["88888888-2222-3333-4444-555555555555", PHIEN_D], ["99999999-2222-3333-4444-555555555555", PHIEN_E], ["aaaaaaaa-2222-3333-4444-555555555555", PHIEN_F], ["bbbbbbbb-2222-3333-4444-555555555555", PHIEN_G]]) {
+  for (const [id, lines] of [["11111111-2222-3333-4444-555555555555", PHIEN_A], ["66666666-2222-3333-4444-555555555555", PHIEN_B], ["77777777-2222-3333-4444-555555555555", PHIEN_C], ["88888888-2222-3333-4444-555555555555", PHIEN_D], ["99999999-2222-3333-4444-555555555555", PHIEN_E], ["aaaaaaaa-2222-3333-4444-555555555555", PHIEN_F], ["bbbbbbbb-2222-3333-4444-555555555555", PHIEN_G], ["cccccccc-2222-3333-4444-555555555555", PHIEN_H]]) {
     const f = path.join(pdir, id + ".jsonl");
     fs.writeFileSync(f, lines.map((x) => JSON.stringify(x)).join("\n") + "\n");
     const cu = new Date(t0 + 5000); fs.utimesSync(f, cu, cu);
@@ -175,7 +182,7 @@ test("sổ tin nhắn: có câu AI trả lời cuối lượt (gửi anh) và c�
   let tin = [];
   for (let i = 0; i < 100; i++) {
     try { tin = (await getJson(port, "/tin-nhan?gioiHan=200")).tin || []; } catch {}
-    if (tin.some((e) => e.kind === "tra-loi") && tin.some((e) => e.kind === "hoi")) break;
+    if (tin.some((e) => e.kind === "tra-loi" && e.from === "c-cccccccc") && tin.some((e) => e.kind === "hoi" && e.from === "c-66666666")) break;
     if (child.exitCode !== null) break;
     await new Promise((r) => setTimeout(r, 150));
   }
@@ -188,6 +195,10 @@ test("sổ tin nhắn: có câu AI trả lời cuối lượt (gửi anh) và c�
   assert.ok(d, "câu hỏi ô bước tiếp theo của phiên D");
   assert.match(d.body, /^Câu hỏi cho anh: Merge PR #90 rồi phát hành\?\nLựa chọn: Merge và phát hành \/ Chỉ merge/);
   assert.ok(tin.some((e) => e.kind === "tra-loi" && e.from === "c-88888888" && /Sếp muốn merge/.test(e.body)), "tin cuối sau ô bước tiếp theo cũng là câu trả lời");
+  const b = tin.find((e) => e.kind === "hoi" && e.from === "c-66666666");
+  assert.ok(b && /^Câu hỏi cho anh: Làm theo cách nào?/.test(b.body) && b.to === "ceo", "hộp hỏi AskUserQuestion cũng vào dòng tin");
+  const h = tin.filter((e) => e.from === "c-cccccccc" && e.kind === "tra-loi");
+  assert.deepStrictEqual(h.map((e) => [e.to, e.body]), [["c-11111111", "Đã kiểm xong file cấu hình cho phiên A."]], "trả lời gửi về phiên đã giao; tin trợ lý con không ghi");
   const loc = (await getJson(port, "/tin-nhan?ai=c-88888888&gioiHan=50")).tin || [];
   assert.deepStrictEqual([...new Set(loc.map((e) => e.kind))].sort(), ["ceo", "hoi", "tra-loi"], "lọc theo phiên: cả câu anh hỏi, câu hỏi cho anh, câu trả lời");
 });
