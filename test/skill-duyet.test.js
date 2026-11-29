@@ -42,7 +42,7 @@ function fixture(t, { coSkill = true } = {}) {
     start(o) { const id = "j" + started.length; started.push({ ...o, id }); status[id] = "running"; return { id }; },
     rawLog: (id) => logs[id] || "", get: (id) => (status[id] ? { id, status: status[id] } : null),
   };
-  const runner = { chatArgv: (ai) => ai === "astra" ? ["codex", "exec", "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "{prompt}"] :
+  const runner = { chatArgv: (ai) => ai === "astra" ? ["codex", "exec", "--json", "{prompt}"] :
     ["claude", "-p", "{prompt}", "--output-format", "json", "--max-turns", "12", "--permission-mode", "plan", "--tools", "Read,Grep,Glob"] };
   const mk = () => createSkillDuyet({ dir: home, jobs, runner, git, thuMuc: () => ai, danhMucFile: catalog });
   const xong = (i, text, st = "done") => { const j = started[i]; status[j.id] = st; logs[j.id] = JSON.stringify({ type: "result", result: text }); j.onExit({ id: j.id, status: st }); };
@@ -80,16 +80,29 @@ test("kết luận của Claude: lấy dòng JSON cuối, lọc phòng lạ, che
   assert.equal(docKetLuan(JSON.stringify({ de_nghi: "cai-luon" })).deNghi, "khong", "đề nghị lạ thì coi là không cài");
 });
 
-test("Claude hết hạn mức thì dừng kín, không giao repo không tin cậy cho Codex", async (t) => {
+test("Claude hết hạn mức thì Codex đọc dữ liệu chọn lọc không có công cụ", async (t) => {
   const f = fixture(t), sd = f.mk();
   const d = await sd.deXuat("https://github.com/chu/bo-skill");
   await cho(() => f.started.length === 1);
   f.xong(0, "usage_limit_reached", "failed");
-  assert.equal(f.started.length, 1);
+  assert.equal(f.started.length, 2);
   const p = sd.trangThai().deXuat.find((x) => x.id === d.id);
-  assert.equal(p.trangThai, "loi");
-  assert.match(p.loi, /chưa được cách ly khỏi file khóa/);
+  assert.equal(p.trangThai, "dang-phan-tich");
+  assert.equal(p.nguoiDoc, "codex-pho");
+  assert.equal(f.started[1].workspace, f.home);
+  assert.ok(f.started[1].argv.includes("--ignore-user-config"));
+  assert.ok(f.started[1].argv.includes("shell_tool"));
+  assert.ok(f.started[1].argv.includes("code_mode_host"));
+  assert.ok(f.started[1].argv.includes("--ephemeral"));
+  assert.match(f.started[1].argv.at(-1), /<du_lieu>/);
+  assert.match(f.started[1].argv.at(-1), /Bộ skill/);
   await assert.rejects(sd.duyet(d.id, { nhom: "B" }), /chờ duyệt/);
+  f.xong(1, KET_LUAN);
+  const x = sd.trangThai().deXuat[0];
+  assert.equal(x.trangThai, "cho-duyet");
+  assert.equal(x.choClaudeXemLai, true);
+  assert.equal(x.phanTich.deNghi, "tham-khao", "script, hook và cảnh báo ép không đề nghị cài");
+  await assert.rejects(sd.duyet(d.id, { nhom: "B" }), /Xác nhận/);
 });
 
 test("Claude lỗi khác không chuyển Codex", async (t) => {
@@ -101,7 +114,7 @@ test("Claude lỗi khác không chuyển Codex", async (t) => {
   assert.equal(sd.trangThai().deXuat[0].trangThai, "loi");
 });
 
-test("job CLI lỗi đồng bộ không treo; Codex lỗi hiện đúng nguồn", async (t) => {
+test("job CLI lỗi đồng bộ không treo", async (t) => {
   const f = fixture(t);
   f.jobs.start = (o) => { const j = { id: "fail" + f.started.length, status: "failed" }; f.started.push(o); return j; };
   const sd = f.mk();
@@ -110,21 +123,22 @@ test("job CLI lỗi đồng bộ không treo; Codex lỗi hiện đúng nguồn"
   assert.match(sd.trangThai().deXuat[0].loi, /Claude chạy lỗi/);
 });
 
-test("Claude trả is_error mã 0 vẫn dừng kín; CEO bấm dừng không gọi Codex", async (t) => {
+test("Claude trả is_error mã 0 chuyển Codex; CEO bấm dừng không gọi Codex", async (t) => {
   const f = fixture(t), sd = f.mk();
   const d = await sd.deXuat("https://github.com/chu/bo-skill");
   await cho(() => f.started.length === 1);
   const j = f.started[0];
   f.logs[j.id] = JSON.stringify({ is_error: true, result: "usage_limit_reached" });
   f.status[j.id] = "done"; j.onExit({ id: j.id, status: "done" });
-  assert.equal(f.started.length, 1);
-  assert.match(sd.trangThai().deXuat[0].loi, /chưa được cách ly/);
-  sd.phanTichLai(d.id);
-  await cho(() => f.started.length === 2);
-  f.logs[f.started[1].id] = "quota";
-  f.status[f.started[1].id] = "killed";
-  f.started[1].onExit({ id: f.started[1].id, status: "killed" });
   assert.equal(f.started.length, 2);
+  assert.equal(sd.trangThai().deXuat[0].nguoiDoc, "codex-pho");
+  f.xong(1, "bad", "failed");
+  sd.phanTichLai(d.id);
+  await cho(() => f.started.length === 3);
+  f.logs[f.started[2].id] = "quota";
+  f.status[f.started[2].id] = "killed";
+  f.started[2].onExit({ id: f.started[2].id, status: "killed" });
+  assert.equal(f.started.length, 3);
   assert.equal(sd.trangThai().deXuat[0].trangThai, "loi");
 });
 
@@ -142,6 +156,77 @@ test("restart giữa lượt Claude đọc lại giữ kết luận Codex và kh
   assert.equal(d.nguoiDoc, "codex-pho");
   assert.equal(d.phanTichCu, undefined);
   assert.equal(d.docLaiClaude, undefined);
+});
+
+test("restart khi Claude đọc lại đang tải giữ kết luận; phân tích lại xóa cờ cũ", async (t) => {
+  const f = fixture(t);
+  fs.mkdirSync(f.home, { recursive: true });
+  fs.writeFileSync(path.join(f.home, "skill-xet.json"), JSON.stringify({ deXuat: [{
+    id: "sk-old", repo: "chu/bo-skill", commit: SHA, trangThai: "dang-tai", jobId: null,
+    nguoiDoc: "claude", docLaiClaude: true, phanTichCu: { deNghi: "tham-khao", tomTat: "cũ" },
+  }] }));
+  const sd = f.mk();
+  const d = sd.trangThai().deXuat[0];
+  assert.equal(d.trangThai, "cho-duyet");
+  assert.equal(d.phanTich.tomTat, "cũ");
+  assert.equal(d.docLaiClaude, undefined);
+  sd.phanTichLai("sk-old");
+  await cho(() => f.started.length === 1);
+  const saved = JSON.parse(fs.readFileSync(path.join(f.home, "skill-xet.json"), "utf8")).deXuat[0];
+  assert.equal(saved.docLaiClaude, undefined);
+  assert.equal(saved.phanTichCu, undefined);
+  f.xong(0, KET_LUAN);
+  assert.equal(sd.trangThai().deXuat[0].nguoiDoc, "claude");
+});
+
+test("Codex lỗi khởi chạy không kẹt job Claude; đọc lại Claude lỗi giữ kết luận", async (t) => {
+  const f = fixture(t), start = f.jobs.start;
+  f.jobs.start = (o) => { if (o.argv[0] === "codex") throw new Error("TOO_MANY"); return start(o); };
+  const sd = f.mk(), d = await sd.deXuat("https://github.com/chu/bo-skill");
+  await cho(() => f.started.length === 1);
+  f.xong(0, "usage_limit_reached", "failed");
+  assert.equal(sd.trangThai().deXuat[0].trangThai, "loi");
+  assert.match(sd.trangThai().deXuat[0].loi, /TOO_MANY/);
+  f.jobs.start = start;
+  sd.phanTichLai(d.id);
+  await cho(() => f.started.length === 2);
+  f.xong(1, "usage_limit_reached", "failed");
+  f.xong(2, KET_LUAN);
+  assert.equal(sd.trangThai().deXuat[0].nguoiDoc, "codex-pho");
+  const result = sd.claudeDocLai(d.id);
+  assert.equal(result.phanTichCu, undefined);
+  assert.equal(result.docLaiClaude, undefined);
+  f.xong(3, "OAuth session expired", "failed");
+  assert.equal(sd.trangThai().deXuat[0].trangThai, "cho-duyet");
+  assert.equal(sd.trangThai().deXuat[0].nguoiDoc, "codex-pho");
+});
+
+test("Codex JSONL được đọc; Claude đọc lại thành công thay kết luận phó", async (t) => {
+  const f = fixture(t), sd = f.mk(), d = await sd.deXuat("https://github.com/chu/bo-skill");
+  await cho(() => f.started.length === 1);
+  f.xong(0, "usage_limit_reached", "failed");
+  const id = f.started[1].id;
+  f.logs[id] = [JSON.stringify({ type: "thread.started", thread_id: "fake" }), JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: KET_LUAN } })].join("\n");
+  f.status[id] = "done"; f.started[1].onExit({ id, status: "done" });
+  assert.equal(sd.trangThai().deXuat[0].nguoiDoc, "codex-pho");
+  assert.equal(sd.trangThai().deXuat[0].phanTich.deNghi, "tham-khao");
+  await assert.rejects(sd.duyet(d.id, { nhom: "B" }), /Xác nhận/);
+  sd.claudeDocLai(d.id);
+  f.xong(2, KET_LUAN);
+  const x = sd.trangThai().deXuat[0];
+  assert.equal(x.nguoiDoc, "claude");
+  assert.equal(x.choClaudeXemLai, false);
+  assert.equal(x.phanTich.deNghi, "B");
+});
+
+test("CEO xác nhận thêm mới được cài kết luận Codex", async (t) => {
+  const f = fixture(t), sd = f.mk(), d = await sd.deXuat("https://github.com/chu/bo-skill");
+  await cho(() => f.started.length === 1);
+  f.xong(0, "usage_limit_reached", "failed");
+  f.xong(1, KET_LUAN);
+  await assert.rejects(sd.duyet(d.id, { nhom: "B", dungCho: "viết test trước khi sửa code" }), /Xác nhận/);
+  const x = await sd.duyet(d.id, { nhom: "B", dungCho: "viết test trước khi sửa code", chapNhanCodex: true });
+  assert.equal(x.trangThai, "da-cai");
 });
 
 test("giao diện skill có nhãn Codex, ô xác nhận và lối Claude đọc lại", () => {
@@ -245,7 +330,7 @@ test("từ chối thì không cài và xoá bản tải về; văn phòng khởi
   assert.ok(!fs.existsSync(path.join(f.home, "skill-them.json")));
 });
 
-test("Claude hết hạn mức 5 giờ thì báo cách ly và cho phân tích lại", async (t) => {
+test("Claude hết hạn mức hoặc hết phiên đều chuyển Codex", async (t) => {
   const f = fixture(t), sd = f.mk();
   const d = await sd.deXuat("https://github.com/chu/bo-skill");
   await cho(() => f.started.length === 1);
@@ -255,17 +340,18 @@ test("Claude hết hạn mức 5 giờ thì báo cách ly và cho phân tích l�
   f.logs[j.id] = JSON.stringify({ type: "result", is_error: true, api_error_status: 429, api_error: "usage_limit_reached", result: "You've hit your session limit · resets 12:10pm (Asia/Bangkok)" });
   j.onExit({ id: j.id, status: "failed" });
   const x = sd.trangThai().deXuat[0];
-  assert.equal(x.trangThai, "loi");
-  assert.match(x.loi, /Codex chưa được cách ly/);
+  assert.equal(x.trangThai, "dang-phan-tich");
+  assert.equal(x.nguoiDoc, "codex-pho");
+  f.xong(1, "Codex unavailable", "failed");
   assert.equal(sd.phanTichLai(d.id).trangThai, "dang-tai");
-  await cho(() => f.started.length === 2);
+  await cho(() => f.started.length === 3);
   // Claude CLI hết phiên đăng nhập (gặp thật 17/11/2026): báo anh đăng nhập lại, không báo nhầm là hết hạn mức
-  const j3 = f.started[1];
+  const j3 = f.started[2];
   f.status[j3.id] = "failed";
   f.logs[j3.id] = JSON.stringify({ type: "result", is_error: true, api_error_status: null, result: "Failed to authenticate: OAuth session expired and could not be refreshed" });
   j3.onExit({ id: j3.id, status: "failed" });
-  assert.equal(f.started.length, 2);
-  assert.match(sd.trangThai().deXuat[0].loi, /Codex chưa được cách ly/);
+  assert.equal(f.started.length, 4);
+  assert.equal(sd.trangThai().deXuat[0].nguoiDoc, "codex-pho");
 });
 
 test("danh mục riêng của máy hỏng hay lùi thư mục thì bỏ qua, không làm hỏng bộ mặc định", (t) => {

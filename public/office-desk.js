@@ -626,7 +626,7 @@ export function createDesk(getOffice) {
     const yTuong = $("damYTuong").value.trim();
     if (yTuong.length < 10) { notice("Viết ý tưởng ít nhất 10 ký tự để văn phòng gợi ý tên.", true); return; }
     if (damOp && damOp.trangThai === "dang") { notice("Đang tạo dự án " + damOp.ten + ": chờ xong rồi gợi ý tiếp.", true); return; }
-    damGui = true; damKhoa(); damOp = null; $("damKetQua").innerHTML = "<p>Đang nghĩ tên repo (tối đa 1 phút)…</p>";
+    damGui = true; damKhoa(); damOp = null; $("damKetQua").innerHTML = "<p>Đang nghĩ tên repo (tối đa 2 phút)…</p>";
     try { damGoiYData = (await request("/du-an-moi/goi-y", { yTuong }, 150000)).duAnMoi; } catch (e) { damGoiYData = null; notice(e.message, true); }
     damGui = false; renderDam(); damKhoa();
   };

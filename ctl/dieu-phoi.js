@@ -28,9 +28,12 @@ const PROVIDER = { claude: "claude", codex: "codex", agy: "antigravity" };
 
 // Loại CLI theo tên chương trình; chạy qua `node <script>` thì xét tên script.
 const kindOf = (argv) => {
-  const name = (x) => String(x || "").toLowerCase().replace(/\\/g, "/").split("/").pop().replace(/\.(exe|cmd|js|mjs)$/, "");
+  const name = (x) => String(x || "").toLowerCase().replace(/\\/g, "/").split("/").pop().replace(/\.(exe|cmd|js|mjs|cjs)$/, "");
   let p = name((argv || [])[0]);
-  if (p === "node") p = name((argv || []).slice(1).find((x) => !String(x).startsWith("-")));
+  if (p === "node") {
+    const a = (argv || []).slice(1);
+    p = name(a.find((x) => /\.(?:js|mjs|cjs)$/i.test(String(x))));
+  }
   return ["claude", "codex", "agy"].includes(p) ? p : null;
 };
 const step = (t, d) => TIERS[Math.max(0, Math.min(2, TIERS.indexOf(t) + d))];

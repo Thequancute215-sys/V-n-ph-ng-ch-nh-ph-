@@ -18,6 +18,12 @@ test("gợi ý Codex chạy qua shim .cmd của npm trên Windows", { skip: proc
   assert.equal(names[0].ten, "ten-thu-nghiem");
 });
 
+test("điều phối nhận đúng CLI khi node có cờ đứng trước script", () => {
+  const { kindOf } = require("../ctl/dieu-phoi");
+  assert.equal(kindOf(["node", "--preserve-symlinks", "C:/bin/codex.js", "exec"]), "codex");
+  assert.equal(kindOf(["node", "--no-warnings", "C:/bin/claude.mjs", "-p"]), "claude");
+});
+
 const Y = "Ứng dụng học tiếng Anh cho trẻ em, có bài nghe theo chủ đề và chấm điểm phát âm";
 function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh cho trẻ" }, { ten: "Bé Nói Hay!", moTa: "Luyện nói" }, { ten: "x", moTa: "quá ngắn" }], codex = async () => { throw new Error("Codex chưa sẵn sàng"); },
   coSan = ["oanh/kid-english"], loi = {} } = {}) {
