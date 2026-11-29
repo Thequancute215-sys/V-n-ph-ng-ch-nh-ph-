@@ -19,7 +19,7 @@ const { writeAtomic } = require("../lib/ghi-file");
 const err = (code, message) => Object.assign(new Error(message), { code });
 const TEN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 const STOP = new Set(["app", "cho", "cua", "va", "la", "mot", "nhung", "cac", "de", "voi", "ve", "trong", "tren", "duoc", "co", "khong", "nguoi", "toi", "minh", "lam", "giup", "the", "a", "an", "and", "for", "of", "to", "with"]);
-const LOI_CLAUDE_TAM = /out of credits|usage[ _]limit|rate[ _]limit|hit your (\w+ )?limit|quota|429|Failed to authenticate|OAuth session expired|not logged in|please run \/login|authentication_error|quá 60 giây/i;
+const LOI_CLAUDE_TAM = /out of credits|usage[ _]limit|rate[ _]limit|hit your (\w+ )?limit|quota|"api_error_status":\s*429|\b429\b|Failed to authenticate|OAuth session expired|not logged in|please run \/login|invalid api key|authentication_error|quá 60 giây/i;
 
 // "Ứng dụng học tiếng Anh cho trẻ em" → "ung-dung-hoc-tieng-anh"; bỏ dấu, bỏ từ đệm, tối đa 4 từ.
 function slug(text, max = 4) {
@@ -68,17 +68,18 @@ function goiYClaude(yTuong) {
   });
 }
 
-function goiYCodex(yTuong, codexEnv = () => ({})) {
+function goiYCodex(yTuong, codexEnv = () => ({}), codexCli = () => resolveProgram("codex")) {
   const prompt = "Không dùng công cụ, không đọc file hay khóa. Đặt 3 tên repo GitHub cho ý tưởng sau. Chỉ trả một dòng JSON dạng " +
     '[{"ten":"ten-ngan","mo_ta":"mô tả tiếng Việt"}]. Tên chữ thường không dấu, số, gạch ngang, 3–40 ký tự.\nÝ TƯỞNG:\n' + yTuong;
   return new Promise((resolve, reject) => {
     let prog;
-    try { prog = resolveProgram("codex"); } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
-    const child = spawn(prog[0], [...prog.slice(1), "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-c", "features.apps=false", prompt],
-      { cwd: os.tmpdir(), env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    try { prog = codexCli(); } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
+    const rieng = fs.mkdtempSync(path.join(os.tmpdir(), "vp-goi-y-codex-"));
+    const child = spawn(prog[0], [...prog.slice(1), "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-c", "features.apps=false", "-c", "project_doc_max_bytes=0", "-c", "model_reasoning_effort=low", prompt],
+      { cwd: rieng, env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", er = "", done = false;
-    const finish = (e, value) => { if (done) return; done = true; clearTimeout(timer); e ? reject(e) : resolve(value); };
-    const timer = setTimeout(() => { try { child.kill(); } catch {} finish(new Error("Codex gợi ý tên quá 60 giây")); }, 60000);
+    const finish = (e, value) => { if (done) return; done = true; clearTimeout(timer); try { fs.rmSync(rieng, { recursive: true, force: true }); } catch {} e ? reject(e) : resolve(value); };
+    const timer = setTimeout(() => { require("../lib/proc").killTree(child.pid).catch(() => {}); finish(new Error("Codex gợi ý tên quá 60 giây")); }, 60000);
     child.stdout.on("data", (d) => { out += d; if (out.length > 200000) child.kill(); });
     child.stderr.on("data", (d) => { er += d; if (er.length > 4000) er = er.slice(-4000); });
     child.on("error", () => finish(new Error("Không chạy được Codex CLI")));
@@ -238,7 +239,7 @@ function luuDinhKem(root, files) {
 const loiDinhKem = (ds) => ds.length ? "\n\nTÀI LIỆU CEO ĐÍNH KÈM (" + ds.length + " tệp, đọc hết trước khi làm; chỉ có trên máy, không commit): " +
   ds.map((t) => DINH_KEM.thuMuc + "/" + t).join(", ") : "";
 
-function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }, goiYAi = goiYClaude, goiYDuPhong = goiYCodex, codexEnv = () => ({}), cho = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
+function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }, goiYAi = goiYClaude, goiYDuPhong = goiYCodex, codexEnv = () => ({}), codexCli = () => resolveProgram("codex"), cho = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
   const ops = new Map();
   // Repo văn phòng đã tạo (lưu xuống đĩa để còn sau khi ctl khởi động lại): bước sau lỗi thì duyệt lại cùng tên sẽ làm tiếp
   // từ bước tải về, không báo "tên đã có". Chỉ làm tiếp repo do chính văn phòng tạo trong 7 ngày, không đụng repo cũ của anh.
@@ -269,7 +270,7 @@ function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }
       ghiChu = e.message;
       if (LOI_CLAUDE_TAM.test(String(e.message))) {
         try {
-          for (const x of await goiYDuPhong(yTuong, codexEnv)) {
+          for (const x of await goiYDuPhong(yTuong, codexEnv, codexCli)) {
             const ten = chuanTen(x && x.ten);
             if (ten && !ds.some((d) => d.ten === ten) && ds.length < 3) ds.push({ ten, moTa: String((x && x.moTa) || "").slice(0, 200) });
           }

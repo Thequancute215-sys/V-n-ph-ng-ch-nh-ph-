@@ -147,7 +147,7 @@ test("điện thoại: tạo dự án luôn riêng tư (ép rieng=true), gợi �
   assert.equal(goi[0].b.rieng, true, "tham số ẩn rieng:false bị ép thành riêng tư");
   assert.ok(!("dinhKem" in goi[0].b) && !("la" in goi[0].b), "điện thoại không gửi được tệp đính kèm hay trường lạ");
   assert.equal(goi[0].b.ten, "abc-xyz");
-  assert.equal(goi[1].het, 95000);
+  assert.equal(goi[1].het, 150000);
 });
 
 test("điện thoại: đặt model phòng được, nhưng không bật/tắt điều phối tự động (chỉ chuyển coDinh)", async () => {

@@ -177,7 +177,7 @@ function createCtl({ khoPhimDir = null, duAnOptions = {}, dir = home(), token = 
   // Đổi giọng khi phim đang quay/dựng/chạy luồng thì giọng đang đọc lệch hồ sơ: chặn.
   const phimGiongRoot = (v) => { const root = phimLuongRoot(v); if (phimDangBan(root)) throw Object.assign(new Error("Phim đang chạy (quay, dựng hoặc luồng tự chạy). Đợi xong rồi đổi giọng."), { code: "PHIM_BAN" }); return root; };
   const nhipFlowCua = (root) => { const n = tramFlow.nhipDang(); return !!(n && n.root && path.resolve(n.root).toLowerCase() === path.resolve(root).toLowerCase()); };
-  const duAnMoi = createDuAnMoi({ github, ideas, boKiem, audit, dir, codexEnv: () => codexTk.env(), ...duAnOptions });
+  const duAnMoi = createDuAnMoi({ github, ideas, boKiem, audit, dir, codexEnv: () => codexTk.env(), codexCli: () => runner.cliOf("codex"), ...duAnOptions });
   const quotas = createQuotas({ ...quotaOptions, dir, agyTk, codexTk });
   quotasRef = quotas;
   const quyenView = () => { const s = runner.quyen.doc(); return { ...s, roles: ROLES_LAM_VIEC, muc: Object.fromEntries(ROLES_LAM_VIEC.map((r) => [r, runner.quyen.mucCua(r, s)])) }; };

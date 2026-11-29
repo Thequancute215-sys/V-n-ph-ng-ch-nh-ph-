@@ -30,7 +30,7 @@ const PROVIDER = { claude: "claude", codex: "codex", agy: "antigravity" };
 const kindOf = (argv) => {
   const name = (x) => String(x || "").toLowerCase().replace(/\\/g, "/").split("/").pop().replace(/\.(exe|cmd|js|mjs)$/, "");
   let p = name((argv || [])[0]);
-  if (p === "node") p = name((argv || [])[1]);
+  if (p === "node") p = name((argv || []).slice(1).find((x) => !String(x).startsWith("-")));
   return ["claude", "codex", "agy"].includes(p) ? p : null;
 };
 const step = (t, d) => TIERS[Math.max(0, Math.min(2, TIERS.indexOf(t) + d))];

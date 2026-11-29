@@ -46,7 +46,7 @@ function fixture(t, { coSkill = true } = {}) {
     ["claude", "-p", "{prompt}", "--output-format", "json", "--max-turns", "12", "--permission-mode", "plan", "--tools", "Read,Grep,Glob"] };
   const mk = () => createSkillDuyet({ dir: home, jobs, runner, git, thuMuc: () => ai, danhMucFile: catalog });
   const xong = (i, text, st = "done") => { const j = started[i]; status[j.id] = st; logs[j.id] = JSON.stringify({ type: "result", result: text }); j.onExit({ id: j.id, status: st }); };
-  return { root, home, ai, catalog, calls, started, logs, status, mk, xong };
+  return { root, home, ai, catalog, calls, started, logs, status, jobs, runner, git, mk, xong };
 }
 
 const KET_LUAN = "Skill này giúp viết test.\n" + JSON.stringify({ tom_tat: "Viết test trước", cach_dung: "Khi sửa lỗi", phong: ["sasuke", "la"], dung_cho: "viết test trước khi sửa code",
@@ -106,6 +106,42 @@ test("Claude lỗi khác không chuyển Codex", async (t) => {
   f.xong(0, "internal error", "failed");
   assert.equal(f.started.length, 1);
   assert.equal(sd.trangThai().deXuat[0].trangThai, "loi");
+});
+
+test("job CLI lỗi đồng bộ không treo; Codex lỗi hiện đúng nguồn", async (t) => {
+  const f = fixture(t);
+  f.jobs.start = (o) => { const j = { id: "fail" + f.started.length, status: "failed" }; f.started.push(o); return j; };
+  const sd = f.mk();
+  await sd.deXuat("https://github.com/chu/bo-skill");
+  await cho(() => sd.trangThai().deXuat[0].trangThai === "loi");
+  assert.match(sd.trangThai().deXuat[0].loi, /Claude chạy lỗi/);
+});
+
+test("Codex bị ép tham khảo bởi file dặn AI, nhị phân, MCP và rủi ro cao", async (t) => {
+  const f = fixture(t), sd = f.mk();
+  const d = await sd.deXuat("https://github.com/chu/bo-skill");
+  await cho(() => f.started.length === 1);
+  f.xong(0, "usage_limit_reached", "failed");
+  f.xong(1, JSON.stringify({ tom_tat: "x", de_nghi: "A", gui_ra_ngoai: "không", rui_ro: [] }));
+  const p = sd.trangThai().deXuat.find((x) => x.id === d.id);
+  assert.equal(p.phanTich.deNghi, "tham-khao");
+  assert.ok(f.started[1].argv.includes("project_doc_max_bytes=0"));
+  assert.equal(p.promptDoc, undefined);
+});
+
+test("Claude đọc lại vẫn hết hạn mức thì giữ kết luận Codex, không gọi Codex lần nữa", async (t) => {
+  const f = fixture(t), sd = f.mk();
+  const d = await sd.deXuat("https://github.com/chu/bo-skill");
+  await cho(() => f.started.length === 1);
+  f.xong(0, "usage_limit_reached", "failed");
+  f.xong(1, KET_LUAN);
+  sd.claudeDocLai(d.id);
+  f.xong(2, "usage_limit_reached", "failed");
+  const p = sd.trangThai().deXuat.find((x) => x.id === d.id);
+  assert.equal(f.started.length, 3);
+  assert.equal(p.trangThai, "cho-duyet");
+  assert.equal(p.nguoiDoc, "codex-pho");
+  assert.equal(p.phanTich.deNghi, "tham-khao");
 });
 
 test("giao diện skill có nhãn Codex, ô xác nhận và lối Claude đọc lại", () => {
