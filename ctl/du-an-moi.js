@@ -74,8 +74,9 @@ function goiYCodex(yTuong, codexEnv = () => ({}), codexCli = () => resolveProgra
   return new Promise((resolve, reject) => {
     let prog;
     try { const cmd = codexCli(); const base = resolveProgram(cmd[0]); prog = [...base, ...cmd.slice(1)]; } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
+    const argv = require("./runner").noToolsCodexArgs([...prog, "exec", "-c", "model_reasoning_effort=low", "{prompt}"]).map((a) => a === "{prompt}" ? prompt : a);
     const rieng = fs.mkdtempSync(path.join(os.tmpdir(), "vp-goi-y-codex-"));
-    const child = spawn(prog[0], [...prog.slice(1), "exec", "--json", "--ignore-user-config", "--disable", "shell_tool", "--disable", "code_mode_host", "--disable", "computer_use", "--disable", "browser_use", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-c", "project_doc_max_bytes=0", "-c", "model_reasoning_effort=low", prompt],
+    const child = spawn(argv[0], argv.slice(1),
       { cwd: rieng, env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", er = "", done = false, stopping = false;
     const finish = (e, value) => { if (done) return; done = true; clearTimeout(timer); try { fs.rmSync(rieng, { recursive: true, force: true }); } catch {} e ? reject(e) : resolve(value); };
@@ -255,7 +256,7 @@ function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }
   let goiYDang = null;
   function goiY(yTuong) {
     yTuong = String(yTuong || "").trim();
-    if (goiYDang) { if (goiYDang.yTuong === yTuong) return goiYDang.p; throw err("AI_BUSY", "Đang gợi ý tên cho một ý tưởng khác: chờ xong (tối đa 1 phút) rồi thử lại."); }
+    if (goiYDang) { if (goiYDang.yTuong === yTuong) return goiYDang.p; throw err("AI_BUSY", "Đang gợi ý tên cho một ý tưởng khác: chờ xong (tối đa 2 phút) rồi thử lại."); }
     const p = goiYMot(yTuong).finally(() => { goiYDang = null; });
     goiYDang = { yTuong, p };
     return p;

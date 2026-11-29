@@ -11,11 +11,16 @@ test("gợi ý Codex chạy qua shim .cmd của npm trên Windows", { skip: proc
   const { goiYCodex } = require("../ctl/du-an-moi");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vp-codex-shim-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const js = path.join(dir, "fake.js"), cmd = path.join(dir, "fake.cmd");
-  fs.writeFileSync(cmd, '@ECHO off\r\n"%~dp0\\fake.js" %*\r\n');
-  fs.writeFileSync(js, 'process.stdout.write(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify([{ten:"ten-thu-nghiem",mo_ta:"Mô tả"}])}})+"\\n");');
-  const names = await goiYCodex("Ứng dụng thử nghiệm cho nhóm", () => ({}), () => [cmd]);
+  const js = path.join(dir, "codex.js"), cmd = path.join(dir, "codex.cmd");
+  fs.writeFileSync(cmd, '@ECHO off\r\n"%~dp0\\codex.js" %*\r\n');
+  fs.writeFileSync(js, 'const fs=require("node:fs"); fs.writeFileSync(process.env.CODEX_HOME+"/observed.json",JSON.stringify({argv:process.argv.slice(2),cwd:process.cwd(),files:fs.readdirSync(process.cwd())})); process.stdout.write(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify([{ten:"ten-thu-nghiem",mo_ta:"Mô tả"}])}})+"\\n");');
+  const names = await goiYCodex("Ứng dụng thử nghiệm cho nhóm", () => ({ CODEX_HOME: dir }), () => [cmd]);
   assert.equal(names[0].ten, "ten-thu-nghiem");
+  const observed = JSON.parse(fs.readFileSync(path.join(dir, "observed.json"), "utf8"));
+  assert.deepEqual(observed.files, []);
+  assert.equal(fs.existsSync(observed.cwd), false);
+  assert.equal(observed.argv.filter((a) => a === "--sandbox").length, 1);
+  assert.ok(observed.argv.includes("--skip-git-repo-check"));
 });
 
 test("điều phối nhận đúng CLI khi node có cờ đứng trước script", () => {
