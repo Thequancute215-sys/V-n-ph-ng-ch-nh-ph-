@@ -177,7 +177,7 @@ function createCtl({ khoPhimDir = null, duAnOptions = {}, dir = home(), token = 
   // Đổi giọng khi phim đang quay/dựng/chạy luồng thì giọng đang đọc lệch hồ sơ: chặn.
   const phimGiongRoot = (v) => { const root = phimLuongRoot(v); if (phimDangBan(root)) throw Object.assign(new Error("Phim đang chạy (quay, dựng hoặc luồng tự chạy). Đợi xong rồi đổi giọng."), { code: "PHIM_BAN" }); return root; };
   const nhipFlowCua = (root) => { const n = tramFlow.nhipDang(); return !!(n && n.root && path.resolve(n.root).toLowerCase() === path.resolve(root).toLowerCase()); };
-  const duAnMoi = createDuAnMoi({ github, ideas, boKiem, audit, dir, ...duAnOptions });
+  const duAnMoi = createDuAnMoi({ github, ideas, boKiem, audit, dir, codexEnv: () => codexTk.env(), ...duAnOptions });
   const quotas = createQuotas({ ...quotaOptions, dir, agyTk, codexTk });
   quotasRef = quotas;
   const quyenView = () => { const s = runner.quyen.doc(); return { ...s, roles: ROLES_LAM_VIEC, muc: Object.fromEntries(ROLES_LAM_VIEC.map((r) => [r, runner.quyen.mucCua(r, s)])) }; };
@@ -459,10 +459,11 @@ function createCtl({ khoPhimDir = null, duAnOptions = {}, dir = home(), token = 
     ["GET", "/skill", () => { const t = skillDuyet.trangThai(); return { skill: t.kiem, danhMuc: t.danhMuc, deXuat: t.deXuat }; }],
     // CEO dán link repo GitHub: tải đúng một commit vào thư mục cách ly, máy rà, rồi Claude đội trưởng đọc chỉ-đọc và giải thích.
     ["POST", "/skill/de-xuat", async (p, qs, b) => [202, { deXuat: await skillDuyet.deXuat(b.link) }]],
-    ["POST", "/skill/de-xuat/:id/duyet", async (p, qs, b) => ({ deXuat: await skillDuyet.duyet(p.id, { nhom: b.nhom, dungCho: b.dungCho, phong: b.phong, chapNhanRepoKhac: b.chapNhanRepoKhac === true }) })],
+    ["POST", "/skill/de-xuat/:id/duyet", async (p, qs, b) => ({ deXuat: await skillDuyet.duyet(p.id, { nhom: b.nhom, dungCho: b.dungCho, phong: b.phong, chapNhanRepoKhac: b.chapNhanRepoKhac === true, chapNhanCodex: b.chapNhanCodex === true }) })],
     ["POST", "/skill/de-xuat/:id/tham-khao", (p) => ({ deXuat: skillDuyet.thamKhao(p.id) })],
     ["POST", "/skill/de-xuat/:id/tu-choi", (p) => ({ deXuat: skillDuyet.tuChoi(p.id) })],
     ["POST", "/skill/de-xuat/:id/phan-tich-lai", (p) => [202, { deXuat: skillDuyet.phanTichLai(p.id) }]],
+    ["POST", "/skill/de-xuat/:id/claude-doc-lai", (p) => [202, { deXuat: skillDuyet.claudeDocLai(p.id) }]],
     ["POST", "/dieu-phoi", (p, qs, b) => ({ dieuPhoi: runner.dieuPhoi.save(b) })],
     ["GET", "/cap-nhat", async (p, qs) => ({ capNhat: qs.get("fetch") === "1" ? await updater.refresh() : updater.status() })],
     ["POST", "/cap-nhat", (p, qs, b) => [202, { capNhat: updater.start(String(b.name || "")) }]],

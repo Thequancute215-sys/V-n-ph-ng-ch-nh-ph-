@@ -7,7 +7,7 @@ const { createDuAnMoi, slug, chuanTen, goiYQuyTac } = require("../ctl/du-an-moi"
 const { allowed } = require("../lib/dieu-khien-xa");
 
 const Y = "Ứng dụng học tiếng Anh cho trẻ em, có bài nghe theo chủ đề và chấm điểm phát âm";
-function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh cho trẻ" }, { ten: "Bé Nói Hay!", moTa: "Luyện nói" }, { ten: "x", moTa: "quá ngắn" }],
+function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh cho trẻ" }, { ten: "Bé Nói Hay!", moTa: "Luyện nói" }, { ten: "x", moTa: "quá ngắn" }], codex = async () => { throw new Error("Codex chưa sẵn sàng"); },
   coSan = ["oanh/kid-english"], loi = {} } = {}) {
   const goi = [], log = [];
   const github = {
@@ -22,7 +22,7 @@ function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh 
     start: (id, o) => { goi.push(["idea.start", id, o.force]); return { id, runId: "auto-1" }; },
   };
   const boKiem = { install: (root) => { goi.push(["boKiem", root]); if (loi.boKiem) throw new Error(loi.boKiem); return { last: { compareUrl: "https://github.com/oanh/x/compare/main...vp/bo-kiem" } }; } };
-  const dam = createDuAnMoi({ github, ideas, boKiem, audit: { log: (...a) => log.push(a) }, goiYAi: ai, cho: async () => {} });
+  const dam = createDuAnMoi({ github, ideas, boKiem, audit: { log: (...a) => log.push(a) }, goiYAi: ai, goiYDuPhong: codex, cho: async () => {} });
   return { dam, goi, log };
 }
 const xong = async (dam, id) => { for (let i = 0; i < 50; i++) { const o = dam.get(id); if (o.trangThai !== "dang") return o; await new Promise((r) => setImmediate(r)); } return dam.get(id); };
@@ -50,6 +50,15 @@ test("gợi ý khi Claude lỗi: đặt tên theo quy tắc từ chữ của ý 
   const r = await dam.goiY(Y);
   assert.equal(r.nguon, "quy-tac"); assert.match(r.ghiChu, /60 giây/);
   assert.equal(r.goiY[0].ten, "ung-dung-hoc-tieng");
+});
+
+test("gợi ý: chỉ lỗi hạn mức/đăng nhập/quá giờ mới chuyển Codex; lỗi khác dùng quy tắc", async () => {
+  let soLan = 0;
+  const codex = async () => { soLan++; return [{ ten: "Gợi Ý Đẹp", moTa: "Từ Codex" }]; };
+  let r = await gia({ ai: async () => { throw new Error("usage_limit_reached"); }, codex }).dam.goiY(Y);
+  assert.equal(r.nguon, "codex-pho"); assert.equal(r.goiY[0].ten, "goi-y-dep"); assert.equal(soLan, 1);
+  r = await gia({ ai: async () => { throw new Error("Claude trả gợi ý không đúng dạng"); }, codex }).dam.goiY(Y);
+  assert.equal(r.nguon, "quy-tac"); assert.equal(soLan, 1);
 });
 
 test("duyệt: tạo repo riêng tư → tải về → lưu ý tưởng → cài bộ kiểm → giao Hinata (ghi đè lượt vì CEO đã duyệt)", async () => {

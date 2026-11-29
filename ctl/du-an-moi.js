@@ -1,6 +1,6 @@
 // Tạo dự án mới (CEO duyệt 16/11/2026: "gợi ý tên + tự làm khi duyệt").
-// 1. Gợi ý: CEO gõ ý tưởng → văn phòng đề xuất 3 tên repo kèm mô tả (Claude Haiku, rẻ; lỗi thì đặt tên theo quy tắc từ chữ
-//    của ý tưởng) và kiểm tên nào còn trống trên tài khoản GitHub đang đăng nhập. Bước này KHÔNG tạo gì.
+// 1. Gợi ý: CEO gõ ý tưởng → văn phòng đề xuất 3 tên repo kèm mô tả (Claude Haiku; hết hạn mức/đăng nhập/quá giờ thì Codex,
+//    sau cùng đặt tên theo quy tắc) và kiểm tên nào còn trống trên tài khoản GitHub đang đăng nhập. Bước này KHÔNG tạo gì.
 // 2. Duyệt: CEO chọn/sửa tên rồi bấm duyệt → chạy quy trình khởi động, từng bước có trạng thái để giao diện theo dõi:
 //    tạo repo (mặc định riêng tư) → tải về D:\Projects và mở làm dự án (agent.md theo mẫu v2.2) → lưu ý tưởng →
 //    cài bộ kiểm chu trình CI (mở nhánh + link PR, không tự merge) → giao Hinata đặc tả (bước 1 của chu trình /bcc).
@@ -19,6 +19,7 @@ const { writeAtomic } = require("../lib/ghi-file");
 const err = (code, message) => Object.assign(new Error(message), { code });
 const TEN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 const STOP = new Set(["app", "cho", "cua", "va", "la", "mot", "nhung", "cac", "de", "voi", "ve", "trong", "tren", "duoc", "co", "khong", "nguoi", "toi", "minh", "lam", "giup", "the", "a", "an", "and", "for", "of", "to", "with"]);
+const LOI_CLAUDE_TAM = /out of credits|usage[ _]limit|rate[ _]limit|hit your (\w+ )?limit|quota|429|Failed to authenticate|OAuth session expired|not logged in|please run \/login|authentication_error|quá 60 giây/i;
 
 // "Ứng dụng học tiếng Anh cho trẻ em" → "ung-dung-hoc-tieng-anh"; bỏ dấu, bỏ từ đệm, tối đa 4 từ.
 function slug(text, max = 4) {
@@ -46,19 +47,50 @@ function goiYClaude(yTuong) {
     let prog;
     try { prog = resolveProgram("claude"); } catch { return reject(new Error("Không tìm thấy Claude CLI")); }
     const child = spawn(prog[0], [...prog.slice(1), "-p", prompt, "--model", "haiku", "--output-format", "json", "--max-turns", "1", "--tools", ""],
-      { cwd: os.tmpdir(), env: cleanEnv(), windowsHide: true, shell: false, stdio: ["ignore", "pipe", "ignore"] });
-    let out = "";
+      { cwd: os.tmpdir(), env: cleanEnv(), windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", er = "";
     const timer = setTimeout(() => { try { child.kill(); } catch {} reject(new Error("Claude gợi ý tên quá 60 giây")); }, 60000);
     child.stdout.on("data", (d) => { out += d; if (out.length > 200000) child.kill(); });
+    child.stderr.on("data", (d) => { er += d; if (er.length > 4000) er = er.slice(-4000); });
     child.on("error", () => { clearTimeout(timer); reject(new Error("Không chạy được Claude CLI")); });
-    child.on("close", () => {
+    child.on("close", (code) => {
       clearTimeout(timer);
+      if (code) return reject(new Error("Claude CLI lỗi: " + ((er + "\n" + out).match(LOI_CLAUDE_TAM) || ["không rõ nguyên nhân"])[0]));
       try {
-        const text = String(JSON.parse(out).result || "");
+        const ketQua = JSON.parse(out);
+        if (ketQua.is_error) throw new Error("Claude CLI lỗi: " + ((JSON.stringify(ketQua).match(LOI_CLAUDE_TAM) || ["không rõ nguyên nhân"])[0]));
+        const text = String(ketQua.result || "");
         const m = /\[[\s\S]*\]/.exec(text);
         const arr = JSON.parse(m ? m[0] : text);
         resolve(arr.map((x) => ({ ten: chuanTen(x.ten), moTa: String(x.mo_ta || x.moTa || "").slice(0, 200) })).filter((x) => x.ten));
-      } catch { reject(new Error("Claude trả gợi ý không đúng dạng")); }
+      } catch (e) { reject(e.message.startsWith("Claude CLI lỗi:") ? e : new Error("Claude trả gợi ý không đúng dạng")); }
+    });
+  });
+}
+
+function goiYCodex(yTuong, codexEnv = () => ({})) {
+  const prompt = "Không dùng công cụ, không đọc file hay khóa. Đặt 3 tên repo GitHub cho ý tưởng sau. Chỉ trả một dòng JSON dạng " +
+    '[{"ten":"ten-ngan","mo_ta":"mô tả tiếng Việt"}]. Tên chữ thường không dấu, số, gạch ngang, 3–40 ký tự.\nÝ TƯỞNG:\n' + yTuong;
+  return new Promise((resolve, reject) => {
+    let prog;
+    try { prog = resolveProgram("codex"); } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
+    const child = spawn(prog[0], [...prog.slice(1), "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-c", "features.apps=false", prompt],
+      { cwd: os.tmpdir(), env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", er = "", done = false;
+    const finish = (e, value) => { if (done) return; done = true; clearTimeout(timer); e ? reject(e) : resolve(value); };
+    const timer = setTimeout(() => { try { child.kill(); } catch {} finish(new Error("Codex gợi ý tên quá 60 giây")); }, 60000);
+    child.stdout.on("data", (d) => { out += d; if (out.length > 200000) child.kill(); });
+    child.stderr.on("data", (d) => { er += d; if (er.length > 4000) er = er.slice(-4000); });
+    child.on("error", () => finish(new Error("Không chạy được Codex CLI")));
+    child.on("close", (code) => {
+      if (code) return finish(new Error("Codex CLI lỗi khi gợi ý tên"));
+      try {
+        const { responseText } = require("./autopilot");
+        const text = responseText(out), m = /\[[\s\S]*\]/.exec(text);
+        const arr = JSON.parse(m ? m[0] : text);
+        if (!Array.isArray(arr)) throw new Error("dạng sai");
+        finish(null, arr.map((x) => ({ ten: chuanTen(x.ten), moTa: String(x.mo_ta || x.moTa || "").slice(0, 200) })).filter((x) => x.ten));
+      } catch { finish(new Error("Codex trả gợi ý không đúng dạng")); }
     });
   });
 }
@@ -206,7 +238,7 @@ function luuDinhKem(root, files) {
 const loiDinhKem = (ds) => ds.length ? "\n\nTÀI LIỆU CEO ĐÍNH KÈM (" + ds.length + " tệp, đọc hết trước khi làm; chỉ có trên máy, không commit): " +
   ds.map((t) => DINH_KEM.thuMuc + "/" + t).join(", ") : "";
 
-function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }, goiYAi = goiYClaude, cho = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
+function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }, goiYAi = goiYClaude, goiYDuPhong = goiYCodex, codexEnv = () => ({}), cho = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
   const ops = new Map();
   // Repo văn phòng đã tạo (lưu xuống đĩa để còn sau khi ctl khởi động lại): bước sau lỗi thì duyệt lại cùng tên sẽ làm tiếp
   // từ bước tải về, không báo "tên đã có". Chỉ làm tiếp repo do chính văn phòng tạo trong 7 ngày, không đụng repo cũ của anh.
@@ -233,8 +265,19 @@ function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }
         const ten = chuanTen(x && x.ten);
         if (ten && !ds.some((d) => d.ten === ten) && ds.length < 3) ds.push({ ten, moTa: String((x && x.moTa) || "").slice(0, 200) });
       }
-    } catch (e) { ghiChu = e.message; }
-    if (ds.length < 3) { nguon = ds.length ? "ai" : "quy-tac"; for (const g of goiYQuyTac(yTuong)) if (ds.length < 3 && !ds.some((x) => x.ten === g.ten)) ds.push(g); }
+    } catch (e) {
+      ghiChu = e.message;
+      if (LOI_CLAUDE_TAM.test(String(e.message))) {
+        try {
+          for (const x of await goiYDuPhong(yTuong, codexEnv)) {
+            const ten = chuanTen(x && x.ten);
+            if (ten && !ds.some((d) => d.ten === ten) && ds.length < 3) ds.push({ ten, moTa: String((x && x.moTa) || "").slice(0, 200) });
+          }
+          if (ds.length) nguon = "codex-pho";
+        } catch (codexError) { ghiChu += "; " + codexError.message; }
+      }
+    }
+    if (ds.length < 3) { nguon = ds.length ? nguon : "quy-tac"; for (const g of goiYQuyTac(yTuong)) if (ds.length < 3 && !ds.some((x) => x.ten === g.ten)) ds.push(g); }
     let login = null;
     try { login = await github.login(); } catch (e) { ghiChu = (ghiChu ? ghiChu + "; " : "") + e.message; }
     const goi = await Promise.all(ds.map(async (g) => {
@@ -353,4 +396,4 @@ function createDuAnMoi({ github, ideas, boKiem, dir = null, audit = { log() {} }
   return { goiY, tao, get };
 }
 
-module.exports = { createDuAnMoi, slug, chuanTen, goiYQuyTac, goiYClaude, datKhungPhim, kiemDinhKem, luuDinhKem, DINH_KEM, DINH_KEM_BODY, LOAI };
+module.exports = { createDuAnMoi, slug, chuanTen, goiYQuyTac, goiYClaude, goiYCodex, datKhungPhim, kiemDinhKem, luuDinhKem, DINH_KEM, DINH_KEM_BODY, LOAI };
