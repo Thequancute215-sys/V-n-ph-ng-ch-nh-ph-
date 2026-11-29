@@ -6,6 +6,18 @@ const assert = require("node:assert/strict");
 const { createDuAnMoi, slug, chuanTen, goiYQuyTac } = require("../ctl/du-an-moi");
 const { allowed } = require("../lib/dieu-khien-xa");
 
+test("gợi ý Codex chạy qua shim .cmd của npm trên Windows", { skip: process.platform !== "win32" }, async (t) => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const { goiYCodex } = require("../ctl/du-an-moi");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vp-codex-shim-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const js = path.join(dir, "fake.js"), cmd = path.join(dir, "fake.cmd");
+  fs.writeFileSync(cmd, '@ECHO off\r\n"%~dp0\\fake.js" %*\r\n');
+  fs.writeFileSync(js, 'process.stdout.write(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify([{ten:"ten-thu-nghiem",mo_ta:"Mô tả"}])}})+"\\n");');
+  const names = await goiYCodex("Ứng dụng thử nghiệm cho nhóm", () => ({}), () => [cmd]);
+  assert.equal(names[0].ten, "ten-thu-nghiem");
+});
+
 const Y = "Ứng dụng học tiếng Anh cho trẻ em, có bài nghe theo chủ đề và chấm điểm phát âm";
 function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh cho trẻ" }, { ten: "Bé Nói Hay!", moTa: "Luyện nói" }, { ten: "x", moTa: "quá ngắn" }], codex = async () => { throw new Error("Codex chưa sẵn sàng"); },
   coSan = ["oanh/kid-english"], loi = {} } = {}) {
@@ -133,7 +145,7 @@ test("repo đã tạo ở lần duyệt trước (bước sau lỗi): duyệt l�
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("điện thoại: tạo dự án luôn riêng tư (ép rieng=true), gợi ý tên được chờ 95 giây, xoá chat được", async () => {
+test("điện thoại: tạo dự án luôn riêng tư (ép rieng=true), gợi ý tên được chờ 150 giây, xoá chat được", async () => {
   const { handle } = require("../lib/dieu-khien-xa");
   assert.ok(allowed("POST", "/chat/clear"));
   const goi = [];

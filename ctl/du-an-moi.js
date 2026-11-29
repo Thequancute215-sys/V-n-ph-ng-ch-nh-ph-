@@ -73,17 +73,19 @@ function goiYCodex(yTuong, codexEnv = () => ({}), codexCli = () => resolveProgra
     '[{"ten":"ten-ngan","mo_ta":"mô tả tiếng Việt"}]. Tên chữ thường không dấu, số, gạch ngang, 3–40 ký tự.\nÝ TƯỞNG:\n' + yTuong;
   return new Promise((resolve, reject) => {
     let prog;
-    try { prog = codexCli(); } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
+    try { const cmd = codexCli(); const base = resolveProgram(cmd[0]); prog = [...base, ...cmd.slice(1)]; } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
     const rieng = fs.mkdtempSync(path.join(os.tmpdir(), "vp-goi-y-codex-"));
     const child = spawn(prog[0], [...prog.slice(1), "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-c", "features.apps=false", "-c", "project_doc_max_bytes=0", "-c", "model_reasoning_effort=low", prompt],
       { cwd: rieng, env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "", er = "", done = false;
+    let out = "", er = "", done = false, stopping = false;
     const finish = (e, value) => { if (done) return; done = true; clearTimeout(timer); try { fs.rmSync(rieng, { recursive: true, force: true }); } catch {} e ? reject(e) : resolve(value); };
-    const timer = setTimeout(() => { require("../lib/proc").killTree(child.pid).catch(() => {}); finish(new Error("Codex gợi ý tên quá 60 giây")); }, 60000);
-    child.stdout.on("data", (d) => { out += d; if (out.length > 200000) child.kill(); });
+    const stop = async (e) => { if (done || stopping) return; stopping = true; await require("../lib/proc").killTree(child.pid).catch(() => {}); finish(e); };
+    const timer = setTimeout(() => { stop(new Error("Codex gợi ý tên quá 60 giây")); }, 60000);
+    child.stdout.on("data", (d) => { out += d; if (out.length > 200000) stop(new Error("Codex trả dữ liệu quá dài")); });
     child.stderr.on("data", (d) => { er += d; if (er.length > 4000) er = er.slice(-4000); });
     child.on("error", () => finish(new Error("Không chạy được Codex CLI")));
     child.on("close", (code) => {
+      if (stopping) return;
       if (code) return finish(new Error("Codex CLI lỗi khi gợi ý tên"));
       try {
         const { responseText } = require("./autopilot");

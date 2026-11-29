@@ -159,7 +159,7 @@ pre { white-space: pre-wrap; background: #f6f5f2; padding: 10px; font: 13px/1.5 
   function quyetHtml(d) {
     const p = d.phanTich || {}, id = esc(d.id);
     const nutKhac = `<button type="button" data-tk="${id}">Lưu tham khảo</button><button type="button" class="no" data-bo="${id}">Không dùng</button>`;
-    const canhKhong = p.deNghi === "khong" ? `<p style="color:var(--bad);margin:0">Đội trưởng đề nghị KHÔNG dùng. Anh vẫn có thể cài nếu đã cân nhắc.</p>` : "";
+    const canhKhong = p.deNghi === "khong" ? `<p style="color:var(--bad);margin:0">${d.nguoiDoc === "codex-pho" ? "Codex (phó)" : "Đội trưởng"} đề nghị KHÔNG dùng. Anh vẫn có thể cài nếu đã cân nhắc.</p>` : "";
     const xacNhanCodex = d.nguoiDoc === "codex-pho" && (d.loai !== "mcp" || (d.npm && d.npm.ban && !d.npm.loi)) ? `<label class="r"><input type="checkbox" name="chapNhanCodex" required><span>Tôi đã đọc, vẫn cài dù chưa qua Claude.</span></label>` : "";
     if (d.loai === "skill") {
       const mac = p.deNghi === "A" || p.deNghi === "B" ? p.deNghi : "";
@@ -183,7 +183,8 @@ pre { white-space: pre-wrap; background: #f6f5f2; padding: 10px; font: 13px/1.5 
     return `<div class="decide"><p class="note" style="margin:0">Repo này không cài được thành skill hay máy chủ MCP. Anh lưu tham khảo để đội tra lại, hoặc bỏ.</p><div class="row">${nutKhac}</div></div>`;
   }
   function cardHtml(d) {
-    const [t, c] = TT[d.trangThai] || [d.trangThai, "mute"];
+    const [rawT, c] = TT[d.trangThai] || [d.trangThai, "mute"];
+    const t = d.trangThai === "dang-phan-tich" && d.nguoiDoc === "codex-pho" ? "Codex (phó) đang đọc" : rawT;
     const run = c === "run";
     const commit = d.commit ? `<a class="mono" href="https://github.com/${esc(d.repo)}/tree/${esc(d.commit)}${d.sub ? "/" + esc(d.sub) : ""}" target="_blank" rel="noopener noreferrer">@${esc(d.commit.slice(0, 7))}</a>` : "";
     const loai = d.loai ? `<span class="pill mute">${esc(LOAI[d.loai] || d.loai)}</span>` : "";
@@ -198,7 +199,7 @@ pre { white-space: pre-wrap; background: #f6f5f2; padding: 10px; font: 13px/1.5 
       body = `<p>Đã thêm vào bộ skill (nhóm <b>${esc(d.nhom)}</b>): ${esc(d.dungCho)}</p><p class="note">${ok.length} lần cài cho ${esc([...new Set(ok.map((x) => AI[x.ai] || x.ai))].join(", ") || "—")}.` +
         (kq.some((x) => x.kq === "trung") ? ` Bỏ qua vì trùng tên skill anh tự cài: ${esc([...new Set(kq.filter((x) => x.kq === "trung").map((x) => x.ten))].join(", "))}.` : "") + ` Lượt làm việc tiếp theo của đội sẽ thấy skill này.</p>`;
     } else if (d.trangThai === "dang-cai") body = `<p><span class="spin" aria-hidden="true"></span>Đang cài…</p>`;
-    else body = `<p class="note">Anh đã chọn không dùng${d.phanTich ? " (đội trưởng đề nghị: " + esc(DE_NGHI[d.phanTich.deNghi] || d.phanTich.deNghi) + ")" : ""}.</p>`;
+    else body = `<p class="note">Anh đã chọn không dùng${d.phanTich ? " (" + (d.nguoiDoc === "codex-pho" ? "Codex (phó)" : "đội trưởng") + " đề nghị: " + esc(DE_NGHI[d.phanTich.deNghi] || d.phanTich.deNghi) + ")" : ""}.</p>`;
     return `<article class="card" aria-busy="${run}"><div class="top"><a href="https://github.com/${esc(d.repo)}" target="_blank" rel="noopener noreferrer">${esc(d.repo)}</a>${d.sub ? `<span class="mono">/${esc(d.sub)}</span>` : ""}${commit}
       ${loai}<span class="pill ${c}">${esc(t)}</span>${d.nguoiDoc === "codex-pho" ? `<span class="pill wait">Codex (phó) đọc — chưa qua Claude</span>` : ""}<span class="mono" style="margin-left:auto">${esc(new Date(d.luc).toLocaleString("vi-VN"))}</span></div><div class="body">${body}</div></article>`;
   }
