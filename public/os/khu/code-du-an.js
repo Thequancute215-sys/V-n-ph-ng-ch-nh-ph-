@@ -126,7 +126,7 @@ export async function mo(vung, { kho, ctl, bao, signal }) {
         (damOp.trangThai !== "dang" ? `<div class="hang"><button type="button" class="nut nho" id="damMoi">Tạo dự án khác</button></div>` : "") + `</div>`;
     } else if (damGoiY) {
       const d = damGoiY, first = (d.goiY || []).find((g) => g.conTrong !== false) || (d.goiY || [])[0] || { ten: "", moTa: "" };
-      kq = `<p class="mo">${d.nguon === "ai" ? "Claude gợi ý" : "Gợi ý từ ý tưởng"}${d.login ? " · tài khoản GitHub <b>" + esc(d.login) + "</b>" : ""}${d.ghiChu ? " · " + esc(d.ghiChu) : ""}</p>` +
+      kq = `<p class="mo">${d.nguon === "ai" ? "Claude gợi ý" : d.nguon === "codex-pho" ? "Codex (phó) gợi ý" : "Gợi ý từ ý tưởng"}${d.login ? " · tài khoản GitHub <b>" + esc(d.login) + "</b>" : ""}${d.ghiChu ? " · " + esc(d.ghiChu) : ""}</p>` +
         `<div class="cot-doc">${(d.goiY || []).map((g, i) => `<label class="hang"><input type="radio" name="damChon" value="${i}"${g === first ? " checked" : ""}><span><b>${esc(g.ten)}</b> ${g.conTrong === false ? '<span class="hong">· đã có repo trùng tên</span>' : g.conTrong ? '<span class="dat">· còn trống</span>' : ""}<br><span class="mo">${esc(g.moTa)}</span></span></label>`).join("")}</div>` +
         `<div class="bieu-mau">` +
         `<label>Tên repo (sửa được)<input class="o" id="damTenRepo" maxlength="40" value="${esc(first.ten)}"></label>` +
@@ -294,7 +294,7 @@ export async function mo(vung, { kho, ctl, bao, signal }) {
       if (yTuong.length < 10) { bao("Viết ý tưởng ít nhất 10 ký tự để văn phòng gợi ý tên.", true); $("damYTuong")?.focus(); return; }
       if (damOp && damOp.trangThai === "dang") { bao("Đang tạo dự án " + damOp.ten + ": chờ xong rồi gợi ý tiếp.", true); return; }
       damGui = true; damOp = null; damGoiY = null; veTao();
-      try { damGoiY = (await ctl("/du-an-moi/goi-y", { yTuong }, { timeout: 100000 })).duAnMoi; }
+      try { damGoiY = (await ctl("/du-an-moi/goi-y", { yTuong }, { timeout: 150000 })).duAnMoi; }
       catch (err) { bao(err.message, true); }
       finally { damGui = false; if (conSong) veTao(); }
       return;

@@ -566,7 +566,7 @@ export function createDesk(getOffice) {
     }
     if (!damGoiYData) { box.innerHTML = ""; return; }
     const d = damGoiYData, first = d.goiY.find((g) => g.conTrong !== false) || d.goiY[0] || { ten: "", moTa: "" };
-    box.innerHTML = `<p class="muted">${d.nguon === "ai" ? "Claude gợi ý" : "Gợi ý theo chữ trong ý tưởng"}${d.login ? " · tạo trong tài khoản GitHub <b>" + esc(d.login) + "</b>" : ""}${d.ghiChu ? " · " + esc(d.ghiChu) : ""}</p>` +
+    box.innerHTML = `<p class="muted">${d.nguon === "ai" ? "Claude gợi ý" : d.nguon === "codex-pho" ? "Codex (phó) gợi ý" : "Gợi ý theo chữ trong ý tưởng"}${d.login ? " · tạo trong tài khoản GitHub <b>" + esc(d.login) + "</b>" : ""}${d.ghiChu ? " · " + esc(d.ghiChu) : ""}</p>` +
       d.goiY.map((g, i) => `<p><label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="damChon" value="${i}" style="width:auto" ${g === first ? "checked" : ""}><span><b>${esc(g.ten)}</b> ${g.conTrong === false ? '<span class="error">· đã có repo trùng tên</span>' : g.conTrong ? "· còn trống" : ""}<br><small>${esc(g.moTa)}</small></span></label></p>`).join("") +
       `<label for="damTenRepo">Tên repo (sửa được)</label><input id="damTenRepo" maxlength="40" value="${esc(first.ten)}">` +
       `<label for="damMoTa">Mô tả repo</label><input id="damMoTa" maxlength="350" value="${esc(first.moTa)}">` +
@@ -626,8 +626,8 @@ export function createDesk(getOffice) {
     const yTuong = $("damYTuong").value.trim();
     if (yTuong.length < 10) { notice("Viết ý tưởng ít nhất 10 ký tự để văn phòng gợi ý tên.", true); return; }
     if (damOp && damOp.trangThai === "dang") { notice("Đang tạo dự án " + damOp.ten + ": chờ xong rồi gợi ý tiếp.", true); return; }
-    damGui = true; damKhoa(); damOp = null; $("damKetQua").innerHTML = "<p>Đang nghĩ tên repo (tối đa 1 phút)…</p>";
-    try { damGoiYData = (await request("/du-an-moi/goi-y", { yTuong }, 100000)).duAnMoi; } catch (e) { damGoiYData = null; notice(e.message, true); }
+    damGui = true; damKhoa(); damOp = null; $("damKetQua").innerHTML = "<p>Đang nghĩ tên repo (tối đa 2 phút)…</p>";
+    try { damGoiYData = (await request("/du-an-moi/goi-y", { yTuong }, 150000)).duAnMoi; } catch (e) { damGoiYData = null; notice(e.message, true); }
     damGui = false; renderDam(); damKhoa();
   };
   $("damKetQua").addEventListener("change", (e) => {

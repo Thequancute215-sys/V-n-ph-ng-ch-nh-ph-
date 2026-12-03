@@ -6,8 +6,31 @@ const assert = require("node:assert/strict");
 const { createDuAnMoi, slug, chuanTen, goiYQuyTac } = require("../ctl/du-an-moi");
 const { allowed } = require("../lib/dieu-khien-xa");
 
+test("gợi ý Codex chạy qua shim .cmd của npm trên Windows", { skip: process.platform !== "win32" }, async (t) => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const { goiYCodex } = require("../ctl/du-an-moi");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vp-codex-shim-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const js = path.join(dir, "codex.js"), cmd = path.join(dir, "codex.cmd");
+  fs.writeFileSync(cmd, '@ECHO off\r\n"%~dp0\\codex.js" %*\r\n');
+  fs.writeFileSync(js, 'const fs=require("node:fs"); fs.writeFileSync(process.env.CODEX_HOME+"/observed.json",JSON.stringify({argv:process.argv.slice(2),cwd:process.cwd(),files:fs.readdirSync(process.cwd())})); process.stdout.write(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify([{ten:"ten-thu-nghiem",mo_ta:"Mô tả"}])}})+"\\n");');
+  const names = await goiYCodex("Ứng dụng thử nghiệm cho nhóm", () => ({ CODEX_HOME: dir }), () => [cmd]);
+  assert.equal(names[0].ten, "ten-thu-nghiem");
+  const observed = JSON.parse(fs.readFileSync(path.join(dir, "observed.json"), "utf8"));
+  assert.deepEqual(observed.files, []);
+  assert.equal(fs.existsSync(observed.cwd), false);
+  assert.equal(observed.argv.filter((a) => a === "--sandbox").length, 1);
+  assert.ok(observed.argv.includes("--skip-git-repo-check"));
+});
+
+test("điều phối nhận đúng CLI khi node có cờ đứng trước script", () => {
+  const { kindOf } = require("../ctl/dieu-phoi");
+  assert.equal(kindOf(["node", "--preserve-symlinks", "C:/bin/codex.js", "exec"]), "codex");
+  assert.equal(kindOf(["node", "--no-warnings", "C:/bin/claude.mjs", "-p"]), "claude");
+});
+
 const Y = "Ứng dụng học tiếng Anh cho trẻ em, có bài nghe theo chủ đề và chấm điểm phát âm";
-function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh cho trẻ" }, { ten: "Bé Nói Hay!", moTa: "Luyện nói" }, { ten: "x", moTa: "quá ngắn" }],
+function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh cho trẻ" }, { ten: "Bé Nói Hay!", moTa: "Luyện nói" }, { ten: "x", moTa: "quá ngắn" }], codex = async () => { throw new Error("Codex chưa sẵn sàng"); },
   coSan = ["oanh/kid-english"], loi = {} } = {}) {
   const goi = [], log = [];
   const github = {
@@ -22,7 +45,7 @@ function gia({ ai = async () => [{ ten: "kid-english", moTa: "Học tiếng Anh 
     start: (id, o) => { goi.push(["idea.start", id, o.force]); return { id, runId: "auto-1" }; },
   };
   const boKiem = { install: (root) => { goi.push(["boKiem", root]); if (loi.boKiem) throw new Error(loi.boKiem); return { last: { compareUrl: "https://github.com/oanh/x/compare/main...vp/bo-kiem" } }; } };
-  const dam = createDuAnMoi({ github, ideas, boKiem, audit: { log: (...a) => log.push(a) }, goiYAi: ai, cho: async () => {} });
+  const dam = createDuAnMoi({ github, ideas, boKiem, audit: { log: (...a) => log.push(a) }, goiYAi: ai, goiYDuPhong: codex, cho: async () => {} });
   return { dam, goi, log };
 }
 const xong = async (dam, id) => { for (let i = 0; i < 50; i++) { const o = dam.get(id); if (o.trangThai !== "dang") return o; await new Promise((r) => setImmediate(r)); } return dam.get(id); };
@@ -50,6 +73,15 @@ test("gợi ý khi Claude lỗi: đặt tên theo quy tắc từ chữ của ý 
   const r = await dam.goiY(Y);
   assert.equal(r.nguon, "quy-tac"); assert.match(r.ghiChu, /60 giây/);
   assert.equal(r.goiY[0].ten, "ung-dung-hoc-tieng");
+});
+
+test("gợi ý: chỉ lỗi hạn mức/đăng nhập/quá giờ mới chuyển Codex; lỗi khác dùng quy tắc", async () => {
+  let soLan = 0;
+  const codex = async () => { soLan++; return [{ ten: "Gợi Ý Đẹp", moTa: "Từ Codex" }]; };
+  let r = await gia({ ai: async () => { throw new Error("usage_limit_reached"); }, codex }).dam.goiY(Y);
+  assert.equal(r.nguon, "codex-pho"); assert.equal(r.goiY[0].ten, "goi-y-dep"); assert.equal(soLan, 1);
+  r = await gia({ ai: async () => { throw new Error("Claude trả gợi ý không đúng dạng"); }, codex }).dam.goiY(Y);
+  assert.equal(r.nguon, "quy-tac"); assert.equal(soLan, 1);
 });
 
 test("duyệt: tạo repo riêng tư → tải về → lưu ý tưởng → cài bộ kiểm → giao Hinata (ghi đè lượt vì CEO đã duyệt)", async () => {
@@ -124,7 +156,7 @@ test("repo đã tạo ở lần duyệt trước (bước sau lỗi): duyệt l�
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("điện thoại: tạo dự án luôn riêng tư (ép rieng=true), gợi ý tên được chờ 95 giây, xoá chat được", async () => {
+test("điện thoại: tạo dự án luôn riêng tư (ép rieng=true), gợi ý tên được chờ 150 giây, xoá chat được", async () => {
   const { handle } = require("../lib/dieu-khien-xa");
   assert.ok(allowed("POST", "/chat/clear"));
   const goi = [];
@@ -138,7 +170,7 @@ test("điện thoại: tạo dự án luôn riêng tư (ép rieng=true), gợi �
   assert.equal(goi[0].b.rieng, true, "tham số ẩn rieng:false bị ép thành riêng tư");
   assert.ok(!("dinhKem" in goi[0].b) && !("la" in goi[0].b), "điện thoại không gửi được tệp đính kèm hay trường lạ");
   assert.equal(goi[0].b.ten, "abc-xyz");
-  assert.equal(goi[1].het, 95000);
+  assert.equal(goi[1].het, 150000);
 });
 
 test("điện thoại: đặt model phòng được, nhưng không bật/tắt điều phối tự động (chỉ chuyển coDinh)", async () => {

@@ -793,4 +793,15 @@ function createRunner({ jobs, ws, audit, db, dir, scanner = null, mcpKnown = () 
   return { run, report, chayPhim, dieuPhoi, quyen, webPrompt, applyWeb, chatArgv, mucDuyet, cliOf, fullOn, CODEX_MODEL, DEFAULT_EFFORT, status, approve, answer, reject, ghiNhan, boLoi, conflicts, get: (id) => view(q.get.get(id)), pending: () => q.open.all().map(view), AGENTS };
 }
 
-module.exports = { createRunner, AGENTS, fullAccessArgs, boGioiHanLuot, readOnlyArgs, withMcp, FULL_ROLES, phanChuongTrinh, KIEM_HD };
+// Lượt phó chỉ xử lý dữ liệu ctl cấp; không nạp tool/cấu hình của tài khoản hay repo.
+function noToolsCodexArgs(argv) {
+  if (!argv.includes("exec") || !argv.includes("{prompt}")) throw err("BAD_CONFIG", "Thiếu lệnh Codex exec hoặc vị trí prompt Codex.");
+  const out = readOnlyArgs(argv);
+  if (!out.includes("exec")) throw err("BAD_CONFIG", "Lượt phó cần Codex CLI.");
+  out.splice(out.indexOf("exec") + 1, 0, ...["--json", "--ephemeral", "--skip-git-repo-check"].filter((f) => !out.includes(f)), "--ignore-user-config", "--ignore-rules",
+    ...["shell_tool", "code_mode_host", "computer_use", "browser_use", "apps", "plugins", "remote_plugin", "view_image", "multi_agent", "goals", "image_generation", "hooks"].flatMap((f) => ["--disable", f]),
+    "-c", "web_search=\"disabled\"", "-c", "project_doc_max_bytes=0");
+  return out;
+}
+
+module.exports = { createRunner, AGENTS, fullAccessArgs, boGioiHanLuot, readOnlyArgs, noToolsCodexArgs, withMcp, FULL_ROLES, phanChuongTrinh, KIEM_HD };
