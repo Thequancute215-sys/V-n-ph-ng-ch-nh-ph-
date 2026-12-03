@@ -76,8 +76,11 @@ function goiYCodex(yTuong, codexEnv = () => ({}), codexCli = () => resolveProgra
     try { const cmd = codexCli(); const base = resolveProgram(cmd[0]); prog = [...base, ...cmd.slice(1)]; } catch { return reject(new Error("Không tìm thấy Codex CLI")); }
     const argv = require("./runner").noToolsCodexArgs([...prog, "exec", "-c", "model_reasoning_effort=low", "{prompt}"]).map((a) => a === "{prompt}" ? prompt : a);
     const rieng = fs.mkdtempSync(path.join(os.tmpdir(), "vp-goi-y-codex-"));
-    const child = spawn(argv[0], argv.slice(1),
-      { cwd: rieng, env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    let child;
+    try {
+      child = spawn(argv[0], argv.slice(1),
+        { cwd: rieng, env: { ...cleanEnv(), ...codexEnv() }, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    } catch { try { fs.rmSync(rieng, { recursive: true, force: true }); } catch {} return reject(new Error("Không chạy được Codex CLI")); }
     let out = "", er = "", done = false, stopping = false;
     const finish = (e, value) => { if (done) return; done = true; clearTimeout(timer); try { fs.rmSync(rieng, { recursive: true, force: true }); } catch {} e ? reject(e) : resolve(value); };
     const stop = async (e) => { if (done || stopping) return; stopping = true; await require("../lib/proc").killTree(child.pid).catch(() => {}); finish(e); };
